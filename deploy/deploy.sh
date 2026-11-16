@@ -74,6 +74,10 @@ $SSH 'set -e; grep -E "^MAVIS_NTFY_TOPIC=" /var/lib/mavis/env > /var/lib/mavis/a
       chown mavis:mavis /var/lib/mavis/alert.env.new; chmod 600 /var/lib/mavis/alert.env.new
       mv /var/lib/mavis/alert.env.new /var/lib/mavis/alert.env'
 
+say "ffmpeg (his robot voice effect; without it he speaks plainly)"
+$SSH 'command -v ffmpeg >/dev/null ||
+      { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ffmpeg >/dev/null; }'
+
 say "Python packages"
 $SSH 'set -e; cd /opt/mavis/mavis
       [ -x .venv/bin/python ] || python3 -m venv .venv

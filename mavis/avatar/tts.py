@@ -16,6 +16,7 @@ to Kokoro, and on a Mac anything falls back to `say` last. The server is
 Linux, where `say` does not exist. `Speaker.degraded` / `last_error` let the
 UI show it -- the same rule the old voice path kept.
 """
+import contextlib
 import os
 import shutil
 import subprocess
@@ -29,9 +30,10 @@ from scipy.io import wavfile
 MODEL_DIR = Path(os.environ.get("MAVIS_MODEL_DIR", Path.home() / ".mavis" / "models"))
 KOKORO_MODEL = "kokoro-v1.0.onnx"
 KOKORO_VOICES = "voices-v1.0.bin"
-# A blend, not one stock voice: onyx is the low one, fenrir the rough one.
-# Override with a single name ("am_onyx") or another "name:weight,..." blend.
-DEFAULT_KOKORO_VOICE = "am_onyx:0.6,am_fenrir:0.4"
+# The owner's pick of 2026-11-16: michael, slowed a little, through the
+# "robot" effect below. (Before that: the blend "am_onyx:0.6,am_fenrir:0.4".)
+# Override with a single name ("am_onyx") or a "name:weight,..." blend.
+DEFAULT_KOKORO_VOICE = "am_michael"
 KOKORO_VOICE = os.environ.get("MAVIS_KOKORO_VOICE") or DEFAULT_KOKORO_VOICE
 
 
@@ -48,7 +50,19 @@ def _number_from_env(name: str, default, kind=float):
     return value if value > 0 else default
 
 
-KOKORO_SPEED = _number_from_env("MAVIS_KOKORO_SPEED", 1.0)
+KOKORO_SPEED = _number_from_env("MAVIS_KOKORO_SPEED", 0.92)
+# The robot effect, run by ffmpeg on each finished sentence: pitched down a
+# touch, an octave-down copy underneath, two short metallic echoes, a slow
+# flanger, a faint room echo, then levelled. `MAVIS_KOKORO_FX=off` turns it
+# off. loudnorm resamples to 192kHz inside, so the output rate is pinned.
+ROBOT_FX = ("asetrate=24000*0.93,aresample=24000,atempo=1.0753,asplit=2[a][b];"
+            "[b]asetrate=24000*0.5,aresample=24000,atempo=2.0,volume=0.28[sub];"
+            "[a][sub]amix=inputs=2:normalize=0,"
+            "aecho=0.8:0.6:9|17:0.30|0.20,"
+            "flanger=delay=2:depth=1:regen=30:width=40:speed=0.15,"
+            "aecho=0.9:0.5:60:0.10,loudnorm=I=-16:TP=-1.5")
+KOKORO_FX = (os.environ.get("MAVIS_KOKORO_FX") or "robot").strip().lower()
+FX_TIMEOUT = 10.0
 # onnxruntime takes every core by default, and for the second it spends on a
 # sentence Panda3D gets none: his animation would hitch each time he starts a
 # sentence. Half the cores costs little (measured below) and leaves him moving.
@@ -115,9 +129,11 @@ class KokoroVoice:
     name = "kokoro"
 
     def __init__(self, voice=KOKORO_VOICE, speed=KOKORO_SPEED, model_dir=MODEL_DIR,
-                 threads=KOKORO_THREADS):
+                 threads=KOKORO_THREADS, fx=KOKORO_FX):
         self.voice_spec = voice
         self.speed = speed
+        self.fx = fx if fx == "robot" else "off"
+        self.fx_error = None        # why the last sentence went out plain
         self.threads = threads
         self.model_dir = Path(model_dir)
         self._kokoro = None
@@ -178,6 +194,33 @@ class KokoroVoice:
         except Exception as exc:  # noqa: BLE001
             raise TTSError(f"kokoro failed: {exc}") from exc
         wavfile.write(path, rate, samples)
+        if self.fx == "robot":
+            self._robot(path, rate)
+
+    def _robot(self, path: str, rate: int) -> None:
+        """Run the finished wav through the robot effect, in place.
+
+        A failure (no ffmpeg, a bad run) leaves the plain sentence where it
+        was: he speaks plainly rather than not at all. It is said on stderr
+        once per cause, not once per sentence.
+        """
+        wet = f"{path}.fx.wav"
+        try:
+            subprocess.run(
+                ["ffmpeg", "-y", "-loglevel", "error", "-i", path,
+                 "-filter_complex", ROBOT_FX, "-ar", str(rate), "-ac", "1", wet],
+                check=True, capture_output=True, timeout=FX_TIMEOUT)
+            os.replace(wet, path)
+            self.fx_error = None
+        except (OSError, subprocess.SubprocessError) as exc:
+            detail = getattr(exc, "stderr", b"") or b""
+            reason = f"{type(exc).__name__}: {detail.decode(errors='replace').strip()[:200] or exc}"
+            if reason != self.fx_error:
+                print(f"tts: robot effect failed, speaking plainly: {reason}",
+                      file=sys.stderr)
+            self.fx_error = reason
+            with contextlib.suppress(OSError):
+                os.remove(wet)
 
 
 class ElevenLabsVoice:

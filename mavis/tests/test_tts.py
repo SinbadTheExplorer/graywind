@@ -283,3 +283,74 @@ def test_on_linux_a_cloud_voice_that_fails_is_spoken_by_kokoro(monkeypatch, tmp_
     speaker.start()
     assert speaker.synth("Hi.", str(tmp_path / "a.wav")) is False
     assert (tmp_path / "a.wav").read_text() == "kokoro:Hi."
+
+
+# --- the robot effect on the Kokoro voice (owner's pick, 2026-11-16) ---
+
+def _kokoro_with_fake_model(fx):
+    import numpy as np
+    voice = tts.KokoroVoice(fx=fx)
+    voice.synth_samples = lambda text: (np.zeros(2400, dtype=np.float32), 24000)
+    return voice
+
+
+def test_the_default_voice_is_michael_slowed_with_the_robot_effect(monkeypatch):
+    for name in ("MAVIS_KOKORO_VOICE", "MAVIS_KOKORO_SPEED", "MAVIS_KOKORO_FX"):
+        monkeypatch.delenv(name, raising=False)
+    import importlib
+    fresh = importlib.reload(tts)
+    try:
+        voice = fresh.KokoroVoice()
+        assert (voice.voice_spec, voice.speed, voice.fx) == ("am_michael", 0.92, "robot")
+    finally:
+        importlib.reload(tts)
+
+
+def test_the_robot_effect_replaces_the_sentence_in_place(monkeypatch, tmp_path):
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        open(cmd[-1], "wb").write(b"WET")
+    monkeypatch.setattr(tts.subprocess, "run", fake_run)
+    path = tmp_path / "a.wav"
+    voice = _kokoro_with_fake_model("robot")
+    voice.synth("Hello.", str(path))
+    assert path.read_bytes() == b"WET"
+    cmd = calls[0]
+    assert cmd[0] == "ffmpeg" and tts.ROBOT_FX in cmd
+    assert cmd[cmd.index("-ar") + 1] == "24000"     # loudnorm must not leave 192kHz
+    assert voice.fx_error is None
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_without_ffmpeg_he_speaks_plainly_and_says_so_once(monkeypatch, tmp_path, capsys):
+    def no_ffmpeg(cmd, **kwargs):
+        raise FileNotFoundError("ffmpeg")
+    monkeypatch.setattr(tts.subprocess, "run", no_ffmpeg)
+    voice = _kokoro_with_fake_model("robot")
+    for name in ("a.wav", "b.wav"):
+        voice.synth("Hello.", str(tmp_path / name))
+        assert (tmp_path / name).read_bytes()[:4] == b"RIFF"    # the plain wav survives
+    assert "FileNotFoundError" in voice.fx_error
+    assert capsys.readouterr().err.count("robot effect failed") == 1
+
+
+def test_a_failed_ffmpeg_run_leaves_no_half_file(monkeypatch, tmp_path):
+    def broken(cmd, **kwargs):
+        open(cmd[-1], "wb").write(b"half")
+        raise tts.subprocess.CalledProcessError(1, cmd, stderr=b"bad filter")
+    monkeypatch.setattr(tts.subprocess, "run", broken)
+    path = tmp_path / "a.wav"
+    voice = _kokoro_with_fake_model("robot")
+    voice.synth("Hello.", str(path))
+    assert path.read_bytes()[:4] == b"RIFF" and "bad filter" in voice.fx_error
+    assert list(tmp_path.iterdir()) == [path]
+
+
+def test_fx_off_never_calls_ffmpeg(monkeypatch, tmp_path):
+    def boom(*args, **kwargs):
+        raise AssertionError("ffmpeg was called")
+    monkeypatch.setattr(tts.subprocess, "run", boom)
+    _kokoro_with_fake_model("off").synth("Hello.", str(tmp_path / "a.wav"))
+    assert tts.KokoroVoice(fx="nonsense").fx == "off"

@@ -59,7 +59,7 @@ def voice_setting(voice) -> str:
     """What makes two renders of a line differ: the voice and its settings."""
     return "|".join(str(part) for part in (
         voice.name, getattr(voice, "voice_spec", ""), getattr(voice, "speed", ""),
-        getattr(voice, "voice_id", "")))
+        getattr(voice, "voice_id", ""), getattr(voice, "fx", "")))
 
 
 def main():
