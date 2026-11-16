@@ -38,8 +38,7 @@ const ORB_STATES = new Set(['listening', 'thinking', 'speaking']);
 let incomingEvent = /^[0-9a-f]{12}$/.test(params.get('event') || '') ? params.get('event') : null;
 function showIncoming(){
   $('incoming').classList.toggle('hidden', !incomingEvent);
-  $('callBtn').textContent = incomingEvent ? 'Answer' : 'Call';
-  $('callBtn').setAttribute('aria-label', incomingEvent ? 'Answer Johnny' : 'Call Johnny');
+  $('wakeHint').textContent = incomingEvent ? 'tap anywhere to answer' : 'tap anywhere to wake him';
 }
 const S = {
   key: null, state: 'idle', ws: null, inCall: false, muted: false,
@@ -51,7 +50,7 @@ const S = {
 };
 window.__johnny = {S, get state(){return S.state}, get fps(){return S.fps},
   get modelLoaded(){return S.modelLoaded}, setMouth(v){S.forcedMouth = v}, play: n => fadeTo(n),
-  get orb(){return S.orb}, get mood(){return S.mood}, live: on => setLive(on),
+  get orb(){return S.orb}, get mood(){return S.mood}, live: on => setLive(on), get shown(){return S.shownState},
   setState: s => setState(s), setMood: m => setMood(m),
   V: () => V, vad: f => vadFrame(f), jawAxis: JAW_AXIS, lidAxis: LID_AXIS, setBlink(v){S.forcedBlink = v; S.blinkStart = v == null ? -1 : 0}};
 
@@ -71,8 +70,12 @@ function caption(text){
 function setState(s){ S.state = s; showState(); }
 // The server opens the line as soon as the last audio is sent; while it plays, he is speaking.
 function showState(){
-  const shown = S.inCall && S.source ? 'speaking' : S.state;
-  if (shown !== S.shownState) { S.shownState = shown; $('stateLabel').textContent = shown; }
+  const shown = S.inCall && S.source ? 'speaking'
+    : S.inCall && S.muted && S.state === 'listening' ? 'paused' : S.state;
+  if (shown !== S.shownState) {
+    S.shownState = shown;
+    $('stateLabel').textContent = shown === 'paused' ? 'paused · tap to resume' : shown;
+  }
   return shown;
 }
 // How he feels colours the orb and the label above it.
@@ -96,6 +99,7 @@ function showFace(){
   $('stage').classList.toggle('hidden', !drawn);
   $('orb').classList.toggle('hidden', drawn);
   $('credit').classList.toggle('hidden', !S.modelLoaded);   // the credit belongs to the model
+  document.body.classList.toggle('orbface', !S.modelLoaded);  // the idle screen makes room for the orb
   setMood(S.mood);                                          // the label takes the orb's colour
 }
 function storeGet(){ try { return localStorage.getItem('johnny.key'); } catch { return null; } }
@@ -225,7 +229,7 @@ function loop(now){
   S.micLevel *= Math.exp(-dt * 8);     // your voice, fading between mic frames
   const shown = showState();
   // Hidden until a call connects: skip drawing once the .8s CSS fade-out is over.
-  const visible = S.live || now - (S.hiddenAt || 0) < 1000;
+  const visible = S.live || S.asleep || now - (S.hiddenAt || 0) < 1000;
   if (S.renderer && visible) {
     if (S.modelLoaded) S.renderer.render(S.scene, S.camera);
     else if (S.orb) {
@@ -378,7 +382,7 @@ function sendUtterance(frames){
 
 // ---------------- the call ----------------
 async function startCall(){
-  if (S.inCall || S.starting) return;      // a double tap must not start two calls
+  if (S.inCall || S.starting || !S.ready) return;      // a double tap must not start two calls
   S.starting = true;
   try {
     S.callId = (S.callId || 0) + 1;
@@ -389,7 +393,7 @@ async function startCall(){
   } finally { S.starting = false; }
 }
 function openCall(){
-  S.inCall = true; S.endAfterPlayback = false; S.muted = false; updateMute();
+  S.inCall = true; S.endAfterPlayback = false; S.muted = false; S.openedAt = performance.now();
   show('screen-call'); setState('connecting…'); $('timer').textContent = '00:00';
   if ('wakeLock' in navigator) navigator.wakeLock.request('screen').then(l => S.wakeLock = l).catch(() => {});
 
@@ -464,23 +468,31 @@ function endCall(userPressed){
   fadeTo('dismiss');
   show('screen-idle');
 }
-// Johnny is shown only while a call is connected (CSS fades body.live in/out).
+// Johnny is fully shown only while a call is connected (CSS fades body.live in/out).
+// Between calls the orb sleeps, dim; the Keanu model stays hidden as before.
 function setLive(on){
   S.live = !!on;
+  S.asleep = !on && !!S.ready && orbShown();
   document.body.classList.toggle('live', S.live);
-  if (on && orbShown()) S.orb.boot();        // he flickers into being as the call connects
+  document.body.classList.toggle('asleep', S.asleep);
+  if (on && orbShown()) S.orb.boot();        // he flickers awake as the call connects
   if (!on) S.hiddenAt = performance.now();
 }
-function updateMute(){
-  $('muteBtn').classList.toggle('on', S.muted);
-  $('muteBtn').setAttribute('aria-pressed', String(S.muted));
-  $('muteBtn').textContent = S.muted ? 'Muted' : 'Mute';
+// There are no buttons. One tap wakes him; in a call, a tap pauses or resumes
+// his listening. He goes back to sleep on "goodbye", or after two quiet minutes.
+function onTap(e){
+  if (e.target.closest('button, input, a')) return;
+  if (!$('screen-key').classList.contains('hidden')) return;
+  if (!S.inCall) { startCall(); return; }
+  // The tap that woke him often comes in twos: not a pause.
+  if (!S.callStart || performance.now() - S.openedAt < 1200) return;
+  S.muted = !S.muted;
+  if (S.muted) resetVad();
+  showState();
 }
 
 // ---------------- wiring ----------------
-$('callBtn').addEventListener('click', startCall);
-$('endBtn').addEventListener('click', () => endCall(true));
-$('muteBtn').addEventListener('click', () => { S.muted = !S.muted; updateMute(); });
+document.addEventListener('click', onTap);
 $('changeKey').addEventListener('click', () => { storeClear(); $('keyInput').value = ''; show('screen-key'); });
 $('saveKey').addEventListener('click', async () => {
   const k = $('keyInput').value.trim();
@@ -503,6 +515,7 @@ async function keyOk(){
   return 'ok';
 }
 async function boot(){
+  S.ready = false; $('wakeHint').classList.add('hidden');
   show('screen-idle'); $('loading').classList.remove('hidden');
   let ok = await keyOk();
   if (ok === 'wrong' && S.key) {   // a stale saved key: Tailscale sign-in may still work
@@ -529,6 +542,8 @@ async function boot(){
   }
   showFace();
   $('loading').classList.add('hidden');
+  S.ready = true; $('wakeHint').classList.remove('hidden');
+  setLive(false);      // asleep, waiting for a tap
 }
 S.key = storeGet() || '';
 showIncoming();
