@@ -48,8 +48,8 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--
 .err{color:#ff8a8a;min-height:1.2em;margin-top:10px;font-size:14px}
 footer{position:fixed;left:0;right:0;bottom:calc(6px + env(safe-area-inset-bottom));text-align:center;color:var(--muted);font-size:11px;padding:0 16px;z-index:1}
 #top{position:fixed;top:calc(12px + env(safe-area-inset-top));left:0;right:0;display:flex;flex-direction:column;align-items:center;gap:2px;z-index:2}
-#timer{font-variant-numeric:tabular-nums;font-size:17px}
-#stateLabel{color:var(--tone,var(--muted));font-size:13px;letter-spacing:.06em;text-transform:lowercase;transition:color .5s}
+#timer{font-variant-numeric:tabular-nums;font-size:13px;color:var(--muted)}
+#stateLabel{color:var(--tone,#fff);font-size:19px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;transition:color .5s}
 #bottom{position:fixed;left:0;right:0;bottom:calc(28px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:18px;z-index:2;padding:0 16px}
 #caption{max-width:560px;text-align:center;font-size:17px;line-height:1.35;min-height:2.7em;text-shadow:0 1px 8px #000;opacity:0;transition:opacity .4s}
 #caption.show{opacity:1}

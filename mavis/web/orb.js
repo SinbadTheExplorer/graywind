@@ -16,9 +16,12 @@ const TAU = Math.PI * 2;
 // A state is what he is doing: it sets the motion.
 const STATES = {
   idle:      {spin: 0.10, tilt: 0.04, agit: 0.05, scale: 0.90, glow: 0.55, pull: 0.0, bloom: 0.85, spec: 0.25, wave: 0.0},
-  listening: {spin: 0.22, tilt: 0.09, agit: 0.15, scale: 1.00, glow: 0.92, pull: 0.0, bloom: 1.00, spec: 0.75, wave: 0.0},
-  thinking:  {spin: 1.60, tilt: 1.00, agit: 0.90, scale: 0.82, glow: 1.00, pull: 1.0, bloom: 1.05, spec: 0.35, wave: 1.0},
-  speaking:  {spin: 0.38, tilt: 0.14, agit: 0.45, scale: 1.04, glow: 1.05, pull: 0.0, bloom: 1.00, spec: 1.00, wave: 0.0},
+  // The three call states must read at a glance without colour (colour is mood):
+  // listening is small, dim and still; thinking is the tight spinning gyroscope;
+  // speaking is big, bright and carries the spectrum.
+  listening: {spin: 0.14, tilt: 0.06, agit: 0.08, scale: 0.84, glow: 0.68, pull: 0.0, bloom: 0.88, spec: 0.0, wave: 0.0},
+  thinking:  {spin: 1.90, tilt: 1.00, agit: 0.90, scale: 0.72, glow: 1.00, pull: 1.0, bloom: 1.05, spec: 0.0, wave: 1.0},
+  speaking:  {spin: 0.50, tilt: 0.14, agit: 0.60, scale: 1.16, glow: 1.15, pull: 0.0, bloom: 1.05, spec: 1.00, wave: 0.0},
 };
 // A mood is how he feels: it sets the colour, and leans on the motion.
 //   m* multiply or add to the state's numbers; shake = tremble, twitch = how often he glitches,
