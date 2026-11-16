@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {MeshoptDecoder} from 'three/addons/libs/meshopt_decoder.module.js';
+import {createOrb, moodColor} from './orb.js';
 
 // ---------------- tuning (found by rendering) ----------------
 const JAW_BONE = 'mid_J_jaw_JNT';
@@ -29,6 +30,9 @@ const START_FRAMES = 3, MIN_THRESHOLD = 0.012;
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 const debug = params.has('debug');
+// Johnny's face is the orb. The Keanu model is still here: open the page with ?face=keanu.
+const useModel = params.get('face') === 'keanu';
+const ORB_STATES = new Set(['listening', 'thinking', 'speaking']);
 // Opened from a "Johnny is calling" push: he has something to tell you.
 // Only the id travels; the server decides whether you may hear it.
 let incomingEvent = /^[0-9a-f]{12}$/.test(params.get('event') || '') ? params.get('event') : null;
@@ -43,9 +47,12 @@ const S = {
   mic: null, micNode: null, micSrc: null, wakeLock: null, timer: null, callStart: 0,
   renderer: null, scene: null, camera: null, mixer: null, actions: {}, current: null,
   jaw: null, lids: [], head: null, mouth: 0, blinkAt: 0, blinkStart: -1, modelLoaded: false, fps: 0,
+  orb: null, mood: 'neutral', micLevel: 0,
 };
 window.__johnny = {S, get state(){return S.state}, get fps(){return S.fps},
   get modelLoaded(){return S.modelLoaded}, setMouth(v){S.forcedMouth = v}, play: n => fadeTo(n),
+  get orb(){return S.orb}, get mood(){return S.mood}, live: on => setLive(on),
+  setState: s => setState(s), setMood: m => setMood(m),
   V: () => V, vad: f => vadFrame(f), jawAxis: JAW_AXIS, lidAxis: LID_AXIS, setBlink(v){S.forcedBlink = v; S.blinkStart = v == null ? -1 : 0}};
 
 // ---------------- small UI helpers ----------------
@@ -61,7 +68,36 @@ function caption(text){
   const c = $('caption'); c.textContent = text; c.classList.add('show');
   clearTimeout(captionTimer); captionTimer = setTimeout(() => c.classList.remove('show'), 4000);
 }
-function setState(s){ S.state = s; $('stateLabel').textContent = s; }
+function setState(s){ S.state = s; showState(); }
+// The server opens the line as soon as the last audio is sent; while it plays, he is speaking.
+function showState(){
+  const shown = S.inCall && S.source ? 'speaking' : S.state;
+  if (shown !== S.shownState) { S.shownState = shown; $('stateLabel').textContent = shown; }
+  return shown;
+}
+// How he feels colours the orb and the label above it.
+function setMood(m){
+  S.mood = m;
+  if (!orbShown()) return;
+  S.orb.setMood(m);
+  document.documentElement.style.setProperty('--tone', moodColor(m));
+}
+function orbShown(){ return !!S.orb && !S.modelLoaded; }
+// The orb needs WebGL shaders an old phone may refuse: then the plain circle stands in.
+function ensureOrb(){
+  if (!S.orb && S.renderer) {
+    try { S.orb = createOrb(S.renderer); S.orb.setSize(innerWidth, innerHeight); }
+    catch (e) { console.warn('orb unavailable', e); S.orb = null; }
+  }
+  return S.orb;
+}
+function showFace(){
+  const drawn = S.modelLoaded || !!S.orb;      // something on the canvas
+  $('stage').classList.toggle('hidden', !drawn);
+  $('orb').classList.toggle('hidden', drawn);
+  $('credit').classList.toggle('hidden', !S.modelLoaded);   // the credit belongs to the model
+  setMood(S.mood);                                          // the label takes the orb's colour
+}
 function storeGet(){ try { return localStorage.getItem('johnny.key'); } catch { return null; } }
 function storeSet(k){ try { localStorage.setItem('johnny.key', k); } catch {} }
 function storeClear(){ try { localStorage.removeItem('johnny.key'); } catch {} }
@@ -69,12 +105,13 @@ function storeClear(){ try { localStorage.removeItem('johnny.key'); } catch {} }
 // ---------------- 3D ----------------
 function initStage(){
   const canvas = $('stage');
-  const r = new THREE.WebGLRenderer({canvas, antialias: true});
+  const r = new THREE.WebGLRenderer({canvas, antialias: useModel});   // the orb smooths its own edges
   r.setPixelRatio(Math.min(devicePixelRatio, 2));
   r.outputColorSpace = THREE.SRGBColorSpace;
   r.toneMapping = THREE.ACESFilmicToneMapping;
   r.toneMappingExposure = 1.0;
   S.renderer = r;
+  if (!useModel) ensureOrb();
   S.scene = new THREE.Scene();
   S.scene.background = new THREE.Color(0x07080c);
   S.camera = new THREE.PerspectiveCamera(CAM_FOV, innerWidth / innerHeight, 0.01, 50);
@@ -141,6 +178,7 @@ function frame(){
   if (!S.renderer) return;
   const w = innerWidth, h = innerHeight, aspect = w / h;
   S.renderer.setSize(w, h, false);
+  if (S.orb) S.orb.setSize(w, h);
   S.camera.aspect = aspect; S.camera.updateProjectionMatrix();
   if (!S.head) { S.camera.position.set(0, 1.6, 1.5); S.camera.lookAt(0, 1.5, 0); return; }
   const head = new THREE.Vector3(); S.head.getWorldPosition(head);
@@ -150,7 +188,7 @@ function frame(){
 }
 
 const _q = new THREE.Quaternion();
-let _wave = null;
+let _wave = null, _freq = null;
 let last = performance.now(), fpsAcc = 0, fpsN = 0, lowSince = 0, lowered = false;
 function loop(now){
   requestAnimationFrame(loop);
@@ -184,9 +222,23 @@ function loop(now){
   if (!S.modelLoaded && !$('orb').classList.contains('hidden')) {
     $('orb').style.transform = `scale(${1 + S.mouth * 0.35})`;
   }
+  S.micLevel *= Math.exp(-dt * 8);     // your voice, fading between mic frames
+  const shown = showState();
   // Hidden until a call connects: skip drawing once the .8s CSS fade-out is over.
   const visible = S.live || now - (S.hiddenAt || 0) < 1000;
-  if (S.renderer && S.modelLoaded && visible) S.renderer.render(S.scene, S.camera);
+  if (S.renderer && visible) {
+    if (S.modelLoaded) S.renderer.render(S.scene, S.camera);
+    else if (S.orb) {
+      let spectrum = null;
+      if (S.analyser && S.source) {
+        if (!_freq) _freq = new Uint8Array(S.analyser.frequencyBinCount);
+        S.analyser.getByteFrequencyData(_freq); spectrum = _freq;
+      }
+      S.orb.setState(ORB_STATES.has(shown) ? shown : 'idle');
+      S.orb.update(dt, {voice: Math.min(1, target * 0.7), mic: canListen() ? S.micLevel : 0, spectrum});
+      S.orb.render();
+    }
+  }
 
   fpsAcc += dt; fpsN++;
   if (fpsAcc >= 0.5) {
@@ -210,26 +262,30 @@ function ensureAudio(){
 }
 function enqueue(arrayBuffer){
   const callId = S.callId;
+  // The caption before this audio named its mood: it takes effect when the line is heard.
+  const mood = S.nextMood, text = S.nextCaption; S.nextMood = S.nextCaption = null;
   S.decoding++;
   S.audioCtx.decodeAudioData(arrayBuffer).then(buf => {
     if (callId !== S.callId) return;      // a clip from a call already ended
-    S.queue.push(buf);
+    S.queue.push({buf, mood, text});
     if (!S.source) playNext();
   }).catch(() => toast("Couldn't play a line of audio"))
     .finally(() => { if (callId === S.callId) { S.decoding--; maybeFinish(); } });
 }
 function playNext(){
-  const buf = S.queue.shift();
-  if (!buf) { S.source = null; maybeFinish(); return; }
+  const line = S.queue.shift();
+  if (!line) { S.source = null; maybeFinish(); return; }
+  if (line.mood) setMood(line.mood);
+  if (line.text) caption(line.text);
   const src = S.audioCtx.createBufferSource();
-  src.buffer = buf; src.connect(S.gain);
+  src.buffer = line.buf; src.connect(S.gain);
   src.onended = () => { if (S.source === src) { S.source = null; playNext(); } };
   S.source = src; src.start();
 }
 function busy(){ return !!S.source || S.queue.length > 0 || S.decoding > 0; }
 function maybeFinish(){ if (S.endAfterPlayback && !busy()) endCall(false); }
 function stopPlayback(){
-  S.queue = [];
+  S.queue = []; S.nextMood = S.nextCaption = null;
   const src = S.source; S.source = null;
   if (src) { try { src.onended = null; src.stop(); src.disconnect(); } catch {} }
 }
@@ -285,6 +341,7 @@ function vadFrame(f){
   let sum = 0; for (let i = 0; i < f.length; i++) sum += f[i] * f[i];
   const rms = Math.sqrt(sum / f.length);
   const threshold = Math.max(MIN_THRESHOLD, V.floor * 3);
+  if (rms > threshold) S.micLevel = Math.max(S.micLevel, Math.min(1, rms * 9));   // the orb shows it hears you
   if (!V.talking) {
     V.floor += (rms - V.floor) * 0.05;          // learn the room while quiet
     V.pre.push(f); if (V.pre.length > PREROLL_FRAMES) V.pre.shift();
@@ -316,7 +373,7 @@ function wav(frames){
 function sendUtterance(frames){
   if (!S.ws || S.ws.readyState !== WebSocket.OPEN) return;
   S.ws.send(wav(frames));
-  setState('thinking'); fadeTo('smoking');
+  setState('thinking'); setMood('neutral'); fadeTo('smoking');
 }
 
 // ---------------- the call ----------------
@@ -373,8 +430,13 @@ function onMessage(data){
     }, 500);
   }
   if (!msg) { enqueue(data); return; }
-  if (msg.type === 'state') { setState(msg.state); fadeTo(STATE_CLIP[msg.state] || 'idle'); }
-  else if (msg.type === 'caption') caption(msg.text);
+  if (msg.type === 'state') {
+    setState(msg.state); fadeTo(STATE_CLIP[msg.state] || 'idle');
+    if (msg.state === 'thinking') setMood('neutral');     // a new question: a clean slate
+  }
+  else if (msg.type === 'caption') {      // shown, with its mood, when its audio starts
+    S.nextCaption = msg.text; S.nextMood = typeof msg.mood === 'string' ? msg.mood : null;
+  }
   else if (msg.type === 'heard') caption(`“${msg.text}”`);
   else if (msg.type === 'bye') {
     S.endAfterPlayback = true; maybeFinish();
@@ -396,6 +458,7 @@ function endCall(userPressed){
   if (S.wakeLock) { S.wakeLock.release().catch(() => {}); S.wakeLock = null; }
   $('caption').classList.remove('show');
   S.state = 'idle';
+  setMood('neutral');
   showIncoming();
   setLive(false);
   fadeTo('dismiss');
@@ -405,6 +468,7 @@ function endCall(userPressed){
 function setLive(on){
   S.live = !!on;
   document.body.classList.toggle('live', S.live);
+  if (on && orbShown()) S.orb.boot();        // he flickers into being as the call connects
   if (!on) S.hiddenAt = performance.now();
 }
 function updateMute(){
@@ -455,16 +519,15 @@ async function boot(){
   }
   if (S.key) storeSet(S.key);
   if (!S.renderer) initStage();
-  if (!S.modelLoaded) {
-    try {
-      await loadModel();
-      $('orb').classList.add('hidden'); $('stage').classList.remove('hidden');
-    } catch (e) {
+  if (useModel && !S.modelLoaded) {
+    try { await loadModel(); }
+    catch (e) {
       const status = e && e.response ? `HTTP ${e.response.status}` : String(e && (e.message || e));
-      $('orb').classList.remove('hidden'); $('stage').classList.add('hidden');
+      ensureOrb();                    // no model: the orb takes the call
       toast(`Couldn't load Johnny's model: ${status}`);
     }
   }
+  showFace();
   $('loading').classList.add('hidden');
 }
 S.key = storeGet() || '';

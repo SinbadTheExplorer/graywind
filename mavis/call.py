@@ -61,6 +61,8 @@ class CallDeps:
     opening: str | None = None
     # How the opening is answered (no keyword routing); defaults to `answer`.
     answer_opening: Callable[[str], AsyncIterator[str]] | None = None
+    # A sentence's mood ("joy", "anger", ...), which colours the page's orb.
+    mood: Callable[[str], str] | None = None
 
 
 async def _send_json(ws, obj) -> None:
@@ -78,6 +80,19 @@ async def _send_bytes(ws, data: bytes) -> None:
 
 
 _DONE = ("done", None, None)
+
+
+def _mood(deps: CallDeps, sentence: str) -> str | None:
+    """The sentence's mood for the page. None when there is nothing to show:
+    no reader, a neutral sentence, or a reader that failed (he still speaks)."""
+    if deps.mood is None:
+        return None
+    try:
+        mood = deps.mood(sentence)
+    except Exception as exc:  # noqa: BLE001 -- a colour must never cost a sentence
+        deps.log(f"call: mood failed: {type(exc).__name__}: {exc}")
+        return None
+    return mood if isinstance(mood, str) and mood and mood != "neutral" else None
 
 
 async def _produce(question: str, deps: CallDeps, queue: asyncio.Queue, answer=None) -> None:
@@ -139,7 +154,11 @@ async def _deliver(ws, deps: CallDeps, queue: asyncio.Queue, t0: float) -> None:
             if not speaking:
                 await _send_json(ws, {"type": "state", "state": "speaking"})
             deps.log(f"call: first audio {int((deps.clock() - t0) * 1000)} ms after utterance")
-        await _send_json(ws, {"type": "caption", "text": text})
+        caption = {"type": "caption", "text": text}
+        mood = _mood(deps, text)
+        if mood:
+            caption["mood"] = mood
+        await _send_json(ws, caption)
         await _send_bytes(ws, wav)
 
 

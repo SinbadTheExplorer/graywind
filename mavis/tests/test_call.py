@@ -90,6 +90,7 @@ def make_deps(**over):
         idle_seconds=over.get("idle_seconds", 120.0),
         clock=over.get("clock", time.monotonic),
         log=over.get("log", lambda *_: None),
+        mood=over.get("mood"),
     )
     return deps
 
@@ -445,3 +446,48 @@ async def test_no_opening_means_an_ordinary_call():
     ws._in.put_nowait({"type": "websocket.disconnect"})
     await asyncio.wait_for(call.run_call(ws, make_deps()), timeout=2)
     assert messages(ws) == GREETING
+
+
+# ----------------------------------------------------------------------
+# Mood: a colour for the page, never a reason to lose a sentence
+# ----------------------------------------------------------------------
+def _captions(sent):
+    return [obj for kind, obj in sent if kind == "json" and obj.get("type") == "caption"]
+
+
+async def _answer_two(_text):
+    yield "It is rigged."
+    yield " Markets closed."
+
+
+@pytest.mark.asyncio
+async def test_caption_carries_the_mood_of_its_sentence():
+    reader = lambda s: "anger" if "rigged" in s else "neutral"
+    sent = await one_turn(FakeWS(), make_deps(transcribe=said("q"), answer=_answer_two, mood=reader))
+    assert _captions(sent) == [
+        {"type": "caption", "text": "It is rigged.", "mood": "anger"},
+        {"type": "caption", "text": "Markets closed."},      # neutral: nothing to say
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_broken_mood_reader_costs_no_sentence():
+    logged = []
+
+    def reader(_sentence):
+        raise RuntimeError("boom")
+
+    sent = await one_turn(FakeWS(), make_deps(transcribe=said("q"), answer=_answer_two,
+                                              mood=reader, log=logged.append))
+    assert _captions(sent) == [{"type": "caption", "text": "It is rigged."},
+                               {"type": "caption", "text": "Markets closed."}]
+    assert ("bytes", b"It is rigged.") in sent and ("bytes", b"Markets closed.") in sent
+    assert any("mood failed" in line for line in logged)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("answer", [None, "", 7, "neutral"])
+async def test_a_mood_that_is_not_a_feeling_is_left_out(answer):
+    sent = await one_turn(FakeWS(), make_deps(transcribe=said("q"), answer=_answer_two,
+                                              mood=lambda _s: answer))
+    assert all("mood" not in c for c in _captions(sent))

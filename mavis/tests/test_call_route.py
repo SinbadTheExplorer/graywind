@@ -664,12 +664,27 @@ def test_only_listed_page_scripts_are_served():
 
 
 def test_call_js_and_worklet_served():
-    for path in ("/johnny/call.js", "/johnny/worklet.js"):
+    for path in ("/johnny/call.js", "/johnny/orb.js", "/johnny/worklet.js"):
         resp = _client().get(path)
         assert resp.status_code == 200
         assert resp.headers["content-type"].startswith("text/javascript")
         assert resp.headers["cache-control"] == "no-cache"
     assert "registerProcessor('mic'" in _client().get("/johnny/worklet.js").text
+    assert "export function createOrb" in _client().get("/johnny/orb.js").text
+
+
+def test_the_page_loads_the_orb_it_is_allowed_to_load():
+    """call.js imports the orb by a path the server serves and the CSP allows
+    (same origin, no inline script), and the orb needs nothing but three."""
+    assert "from './orb.js'" in _client().get("/johnny/call.js").text
+    orb = _client().get("/johnny/orb.js").text
+    imports = [line for line in orb.splitlines() if line.startswith("import ")]
+    assert imports == ["import * as THREE from 'three';"]
+
+
+def test_a_real_call_reads_the_mood_of_each_sentence():
+    deps = call_route._call_deps(auth.KeyRecord(id="k", scope="owner", per_minute=10, per_day_llm=10, per_day_stt_seconds=10))
+    assert deps.mood("The whole thing is rigged.") == "anger"
 
 
 def test_api_responses_get_basic_headers_but_no_csp():

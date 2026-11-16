@@ -29,6 +29,7 @@ import auth
 import call
 import events
 import guards
+import mood
 import usage
 from rate_limit import check_rate_limit
 from avatar import brain as avatar_brain
@@ -151,6 +152,7 @@ def call_page(request: Request):
 # All no-cache (they are tiny, and a changed icon must show up at once).
 PAGE_FILES = {
     "call.js": "text/javascript",
+    "orb.js": "text/javascript",
     "worklet.js": "text/javascript",
     "manifest.webmanifest": "application/manifest+json",
     "icons/icon-192.png": "image/png",
@@ -344,6 +346,7 @@ def _call_deps(rec: auth.KeyRecord, alert: str | None = None) -> call.CallDeps:
         canned=_call_canned,
         is_dismissal=avatar_dismiss.is_dismissal,
         make_cutter=avatar_speech.SentenceCutter,
+        mood=mood.mood_of,
     )
 
 

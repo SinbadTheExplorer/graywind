@@ -49,7 +49,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:var(--bg);color:var(--
 footer{position:fixed;left:0;right:0;bottom:calc(6px + env(safe-area-inset-bottom));text-align:center;color:var(--muted);font-size:11px;padding:0 16px;z-index:1}
 #top{position:fixed;top:calc(12px + env(safe-area-inset-top));left:0;right:0;display:flex;flex-direction:column;align-items:center;gap:2px;z-index:2}
 #timer{font-variant-numeric:tabular-nums;font-size:17px}
-#stateLabel{color:var(--muted);font-size:13px;letter-spacing:.06em;text-transform:lowercase}
+#stateLabel{color:var(--tone,var(--muted));font-size:13px;letter-spacing:.06em;text-transform:lowercase;transition:color .5s}
 #bottom{position:fixed;left:0;right:0;bottom:calc(28px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;gap:18px;z-index:2;padding:0 16px}
 #caption{max-width:560px;text-align:center;font-size:17px;line-height:1.35;min-height:2.7em;text-shadow:0 1px 8px #000;opacity:0;transition:opacity .4s}
 #caption.show{opacity:1}
@@ -114,7 +114,7 @@ body.live #stage,body.live #orb{opacity:1}
   </div>
 </div>
 
-<footer id="credit">Model: Johnny Silverhand port by KonnieGFX · character © CD Projekt Red</footer>
+<footer id="credit" class="hidden">Model: Johnny Silverhand port by KonnieGFX · character © CD Projekt Red</footer>
 <div id="toasts"></div>
 <div id="fps" class="hidden"></div>
 
