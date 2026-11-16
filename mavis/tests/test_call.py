@@ -491,3 +491,88 @@ async def test_a_mood_that_is_not_a_feeling_is_left_out(answer):
     sent = await one_turn(FakeWS(), make_deps(transcribe=said("q"), answer=_answer_two,
                                               mood=lambda _s: answer))
     assert all("mood" not in c for c in _captions(sent))
+
+
+# --- talking over him (voice interrupt, 2026-11-16) ---
+
+INTERRUPT = {"type": "websocket.receive", "text": json.dumps({"type": "interrupt"})}
+INTERRUPTED = ("json", {"type": "interrupted"})
+LISTENING = ("json", {"type": "state", "state": "listening"})
+
+
+async def test_interrupt_drops_the_rest_of_the_answer_and_takes_the_next_question():
+    asked = []
+
+    async def answer(text):
+        asked.append(text)
+        if len(asked) == 1:
+            yield "One."
+            await asyncio.Event().wait()    # the rest never comes unless cancelled
+            yield "Two."
+        else:
+            yield "Fresh."
+
+    heard = iter(["first", "second"])
+
+    async def transcribe(_wav):
+        return next(heard)
+
+    ws = FakeWS()
+    task = asyncio.create_task(call.run_call(
+        ws, make_deps(transcribe=transcribe, answer=answer, filler_after=5)))
+    ws._in.put_nowait({"type": "websocket.receive", "bytes": b"wav1"})
+    await wait_for_sent(ws, ("bytes", b"One."))
+    ws._in.put_nowait(INTERRUPT)
+    await wait_for_sent(ws, INTERRUPTED)
+    at = messages(ws).index(INTERRUPTED)
+    assert messages(ws)[at + 1] == LISTENING
+    ws._in.put_nowait({"type": "websocket.receive", "bytes": b"wav2"})
+    await wait_for_sent(ws, ("bytes", b"Fresh."))
+    ws._in.put_nowait({"type": "websocket.disconnect"})
+    await asyncio.wait_for(task, 2)
+
+    assert asked == ["first", "second"]
+    assert ("bytes", b"Two.") not in messages(ws)
+    assert TURN_DONE not in messages(ws)[:at]       # the cut answer never "finished"
+
+
+async def test_interrupt_with_nothing_to_cut_is_still_acknowledged():
+    # His audio outlives the server's turn: the page may interrupt a finished answer.
+    ws = FakeWS()
+    task = asyncio.create_task(call.run_call(ws, make_deps()))
+    ws._in.put_nowait(INTERRUPT)
+    await wait_for_sent(ws, INTERRUPTED)
+    ws._in.put_nowait({"type": "websocket.disconnect"})
+    assert await asyncio.wait_for(task, 2) == "closed"
+    assert messages(ws)[-1] == LISTENING
+
+
+async def test_interrupt_counts_as_activity_for_the_idle_limit():
+    now = [0.0]
+    ws = FakeWS()
+    task = asyncio.create_task(call.run_call(
+        ws, make_deps(clock=lambda: now[0], idle_seconds=100)))
+    await wait_for_sent(ws, LISTENING)
+    now[0] = 90.0
+    ws._in.put_nowait(INTERRUPT)
+    await wait_for_sent(ws, INTERRUPTED)
+    now[0] = 150.0                      # 60 s after the interrupt: still inside the limit
+    ws._in.put_nowait({"type": "websocket.receive", "text": "{}"})
+    await asyncio.sleep(0.05)
+    assert not task.done()
+    ws._in.put_nowait({"type": "websocket.disconnect"})
+    await asyncio.wait_for(task, 2)
+
+
+async def test_the_page_is_told_only_when_interrupting_is_off():
+    for allowed in (True, False):
+        ws = FakeWS()
+        deps = make_deps()
+        deps.interrupt = allowed
+        ws._in.put_nowait({"type": "websocket.disconnect"})
+        await asyncio.wait_for(call.run_call(ws, deps), 2)
+        first = messages(ws)[0]
+        if allowed:
+            assert all(m[1].get("type") != "config" for m in messages(ws) if m[0] == "json")
+        else:
+            assert first == ("json", {"type": "config", "interrupt": False})

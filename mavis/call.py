@@ -63,6 +63,10 @@ class CallDeps:
     answer_opening: Callable[[str], AsyncIterator[str]] | None = None
     # A sentence's mood ("joy", "anger", ...), which colours the page's orb.
     mood: Callable[[str], str] | None = None
+    # May the caller talk over him? The page listens while he speaks and
+    # sends "interrupt"; False tells the page not to (he hears himself on
+    # some speakerphones). An "interrupt" that arrives anyway is still obeyed.
+    interrupt: bool = True
 
 
 async def _send_json(ws, obj) -> None:
@@ -225,6 +229,8 @@ async def run_call(ws, deps: CallDeps) -> str:
     last_activity = start
     receiving = turn = None
     try:
+        if not deps.interrupt:      # on is the page's default: say so only when off
+            await _send_json(ws, {"type": "config", "interrupt": False})
         await _send_json(ws, {"type": "state", "state": "speaking"})
         greeting = deps.canned("greeting")
         if greeting:
@@ -299,6 +305,17 @@ async def run_call(ws, deps: CallDeps) -> str:
                         await _send_json(ws, {"type": "bye"})
                         deps.log("call: ended by caller (end button)")
                         return "end"
+                    if isinstance(data, dict) and data.get("type") == "interrupt":
+                        # The caller talked over him (or tapped): drop the rest
+                        # of the answer and open the line. "interrupted" tells
+                        # the page everything before it belonged to that answer.
+                        if turn is not None:
+                            await _cancel(turn)
+                            turn = None
+                            deps.log("call: answer interrupted by caller")
+                        last_activity = deps.clock()
+                        await _send_json(ws, {"type": "interrupted"})
+                        await _send_json(ws, {"type": "state", "state": "listening"})
     except ClientGone:
         deps.log("call: client gone")
         return "gone"

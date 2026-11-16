@@ -347,6 +347,7 @@ def _call_deps(rec: auth.KeyRecord, alert: str | None = None) -> call.CallDeps:
         is_dismissal=avatar_dismiss.is_dismissal,
         make_cutter=avatar_speech.SentenceCutter,
         mood=mood.mood_of,
+        interrupt=os.environ.get("MAVIS_CALL_INTERRUPT", "on").strip().lower() != "off",
     )
 
 

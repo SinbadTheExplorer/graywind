@@ -26,6 +26,10 @@ const RATE = 16000, FRAME = 320;             // 20 ms frames
 const PREROLL_FRAMES = 15, END_FRAMES = 35;  // 300 ms, 700 ms
 const MIN_FRAMES = 15, MAX_FRAMES = 750;     // 300 ms, 15 s
 const START_FRAMES = 3, MIN_THRESHOLD = 0.012;
+// Talking over him. While he speaks the mic still hears a little of him (what
+// echo cancelling leaves behind), so it takes more to count as you: louder
+// than that leftover by a wide margin, and for longer. Mutable via __johnny.barge.
+const BARGE = {frames: 12, min: 0.04, overEcho: 3.5, overRoom: 4, settleMs: 3500};   // 12 frames = 240 ms
 
 const $ = id => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -46,13 +50,13 @@ const S = {
   mic: null, micNode: null, micSrc: null, wakeLock: null, timer: null, callStart: 0,
   renderer: null, scene: null, camera: null, mixer: null, actions: {}, current: null,
   jaw: null, lids: [], head: null, mouth: 0, blinkAt: 0, blinkStart: -1, modelLoaded: false, fps: 0,
-  orb: null, mood: 'neutral', micLevel: 0,
+  orb: null, mood: 'neutral', micLevel: 0, interrupt: true, dropping: false, playGen: 0,
 };
 window.__johnny = {S, get state(){return S.state}, get fps(){return S.fps},
   get modelLoaded(){return S.modelLoaded}, setMouth(v){S.forcedMouth = v}, play: n => fadeTo(n),
   get orb(){return S.orb}, get mood(){return S.mood}, live: on => setLive(on), get shown(){return S.shownState},
   setState: s => setState(s), setMood: m => setMood(m),
-  V: () => V, vad: f => vadFrame(f), jawAxis: JAW_AXIS, lidAxis: LID_AXIS, setBlink(v){S.forcedBlink = v; S.blinkStart = v == null ? -1 : 0}};
+  V: () => V, vad: f => vadFrame(f), barge: BARGE, interrupt: f => interrupt(f), jawAxis: JAW_AXIS, lidAxis: LID_AXIS, setBlink(v){S.forcedBlink = v; S.blinkStart = v == null ? -1 : 0}};
 
 // ---------------- small UI helpers ----------------
 function show(id){
@@ -265,16 +269,17 @@ function ensureAudio(){
   return S.audioCtx.resume();
 }
 function enqueue(arrayBuffer){
-  const callId = S.callId;
+  const callId = S.callId, gen = S.playGen;
+  const current = () => callId === S.callId && gen === S.playGen;
   // The caption before this audio named its mood: it takes effect when the line is heard.
   const mood = S.nextMood, text = S.nextCaption; S.nextMood = S.nextCaption = null;
   S.decoding++;
   S.audioCtx.decodeAudioData(arrayBuffer).then(buf => {
-    if (callId !== S.callId) return;      // a clip from a call already ended
+    if (!current()) return;      // a clip from a call already ended, or an answer cut off
     S.queue.push({buf, mood, text});
     if (!S.source) playNext();
-  }).catch(() => toast("Couldn't play a line of audio"))
-    .finally(() => { if (callId === S.callId) { S.decoding--; maybeFinish(); } });
+  }).catch(() => { if (current()) toast("Couldn't play a line of audio"); })
+    .finally(() => { if (current()) { S.decoding--; maybeFinish(); } });
 }
 function playNext(){
   const line = S.queue.shift();
@@ -336,11 +341,38 @@ function stopMic(){
   resetVad();
 }
 
-const V = {floor: 0.004, above: 0, below: 0, talking: false, pre: [], frames: []};
-function resetVad(){ V.above = V.below = 0; V.talking = false; V.pre = []; V.frames = []; }
+const V = {floor: 0.004, above: 0, below: 0, talking: false, pre: [], frames: [], echo: 0.01, over: 0};
+function resetVad(){ V.above = V.below = V.over = 0; V.talking = false; V.pre = []; V.frames = []; }
 function canListen(){ return S.inCall && S.state === 'listening' && !S.muted && !busy(); }
+// He is audibly talking and may be talked over (not during his goodbye).
+function canBarge(){
+  return S.inCall && S.interrupt && !S.muted && !!S.source && !S.endAfterPlayback && !S.dropping
+    && performance.now() - S.openedAt > BARGE.settleMs;     // echo cancelling needs a moment to settle
+}
+// Stop him mid-answer and open the line. `frames` is what you had already said.
+function interrupt(frames){
+  if (!S.inCall || !S.ws || S.ws.readyState !== WebSocket.OPEN) return;
+  S.playGen++; S.decoding = 0; stopPlayback();
+  S.dropping = true;                       // until the server says "interrupted"
+  try { S.ws.send(JSON.stringify({type: 'interrupt'})); } catch {}
+  resetVad();
+  if (frames && frames.length) { V.talking = true; V.frames = frames; }
+  setState('listening'); setMood('neutral'); fadeTo('idle');
+  $('caption').classList.remove('show');
+  if (orbShown()) S.orb.glitch(0.6);
+}
+function bargeFrame(f){
+  let sum = 0; for (let i = 0; i < f.length; i++) sum += f[i] * f[i];
+  const rms = Math.sqrt(sum / f.length);
+  const threshold = Math.max(BARGE.min, V.echo * BARGE.overEcho, V.floor * BARGE.overRoom);
+  V.pre.push(f); if (V.pre.length > PREROLL_FRAMES + BARGE.frames) V.pre.shift();
+  if (rms > threshold) V.over++;
+  else { V.over = 0; V.echo += (rms - V.echo) * 0.05; }      // learn how loud his leftover is
+  if (V.over >= BARGE.frames) interrupt(V.pre.slice());
+}
 function vadFrame(f){
   S.micFrames = (S.micFrames || 0) + 1;
+  if (canBarge()) { bargeFrame(f); return; }
   if (!canListen()) { if (V.talking || V.pre.length) resetVad(); return; }
   let sum = 0; for (let i = 0; i < f.length; i++) sum += f[i] * f[i];
   const rms = Math.sqrt(sum / f.length);
@@ -394,6 +426,7 @@ async function startCall(){
 }
 function openCall(){
   S.inCall = true; S.endAfterPlayback = false; S.muted = false; S.openedAt = performance.now();
+  S.interrupt = true; S.dropping = false;
   show('screen-call'); setState('connecting…'); $('timer').textContent = '00:00';
   if ('wakeLock' in navigator) navigator.wakeLock.request('screen').then(l => S.wakeLock = l).catch(() => {});
 
@@ -432,6 +465,12 @@ function onMessage(data){
       const s = Math.floor((Date.now() - S.callStart) / 1000);
       $('timer').textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
     }, 500);
+  }
+  if (msg && msg.type === 'config') { S.interrupt = msg.interrupt !== false; return; }
+  // Cut off: whatever is still arriving belongs to the answer he was stopped in.
+  if (S.dropping) {
+    if (msg && msg.type === 'interrupted') S.dropping = false;
+    if (!msg || msg.type !== 'bye') return;
   }
   if (!msg) { enqueue(data); return; }
   if (msg.type === 'state') {
@@ -478,14 +517,15 @@ function setLive(on){
   if (on && orbShown()) S.orb.boot();        // he flickers awake as the call connects
   if (!on) S.hiddenAt = performance.now();
 }
-// There are no buttons. One tap wakes him; in a call, a tap pauses or resumes
-// his listening. He goes back to sleep on "goodbye", or after two quiet minutes.
+// There are no buttons. One tap wakes him; in a call, a tap cuts him off if he
+// is talking, and otherwise pauses or resumes his listening. He goes back to sleep on "goodbye", or after two quiet minutes.
 function onTap(e){
   if (e.target.closest('button, input, a')) return;
   if (!$('screen-key').classList.contains('hidden')) return;
   if (!S.inCall) { startCall(); return; }
   // The tap that woke him often comes in twos: not a pause.
   if (!S.callStart || performance.now() - S.openedAt < 1200) return;
+  if (S.source && !S.muted && !S.endAfterPlayback) { interrupt(); return; }   // a tap shuts him up
   S.muted = !S.muted;
   if (S.muted) resetVad();
   showState();
