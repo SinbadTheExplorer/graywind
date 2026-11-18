@@ -38,6 +38,7 @@ import newsdesk                # load() and age_minutes()
 import events                  # add()
 import reach                   # deliver()
 import jsonfile                # read(), write_atomic(), locked()
+import orders                  # the owner's standing order, if one is on
 from briefing import fmt_money, fmt_pct
 
 
@@ -143,6 +144,22 @@ def run(
     new_events: list[dict] = []
 
     # --------------------------------------------------------------------- #
+    # 4b  The owner's standing order: tell him when it runs out on its own
+    # --------------------------------------------------------------------- #
+    # After the first-run exit above, so an ended order is never removed
+    # without the text being queued. 'urgent' only so a failed push is
+    # retried (step 7); reach.py never rings for this kind.
+    # Not during quiet hours: the order already stopped applying at midnight
+    # (load() is date-based), so the text can wait for the morning.
+    ended = None if reach.is_quiet(now) else orders.expire(now)
+    if ended:
+        ev = events.add('orders_ended', 'urgent', orders.say_ended(ended),
+                        key=f"orders_ended:{ended['until']}", now=now)
+        if ev:
+            new_events.append(ev)
+    order = orders.load(now)
+
+    # --------------------------------------------------------------------- #
     # 5️⃣  Urgent checks
     # --------------------------------------------------------------------- #
 
@@ -155,17 +172,25 @@ def run(
                 continue
             equity, pnl, change_pct = change
             prev = equity - pnl
-            if change_pct <= -DROP_PCT:
+            # Past the owner's own line ("only call me if it's over 2
+            # grand"): its own event, once a day, and the only kind that
+            # rings while his order is on. A loss can cross the usual 1%
+            # first (a text, under his order) and his line later (the call).
+            past_line = orders.big(order, prev - equity, -change_pct)
+            if past_line or change_pct <= -DROP_PCT:
                 label = LABELS.get(acct, acct)
                 msg = (
                     f"{label} account is down {fmt_pct(change_pct)} today "
                     f"({fmt_money(prev - equity)}), now {fmt_money(equity)}."
                 )
+                if past_line:
+                    msg += f" That's past your {orders.limit_text(order['limit'])} line."
+                kind = 'bigdrop' if past_line else 'drop'
                 ev = events.add(
-                    'drop',
+                    kind,
                     'urgent',
                     msg,
-                    key=f'drop:{acct}', now=now,
+                    key=f'{kind}:{acct}', now=now,
                 )
                 if ev:
                     new_events.append(ev)

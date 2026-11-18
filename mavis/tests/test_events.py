@@ -107,3 +107,12 @@ def test_cleanup_old_events(monkeypatch, tmp_path):
     assert 'oldid' not in ids
     assert 'newid' in ids
     assert 'fresh' in [e['text'] for e in loaded]
+
+
+def test_since_returns_events_from_that_moment_on_oldest_first():
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2026, 11, 17, 15, 0, tzinfo=timezone.utc)
+    events.add("drop", "urgent", "before", key="a", now=t0 - timedelta(hours=1))
+    events.add("silent", "urgent", "second", key="c", now=t0 + timedelta(hours=2))
+    events.add("drop", "urgent", "first", key="b", now=t0)
+    assert [ev["text"] for ev in events.since(t0)] == ["first", "second"]

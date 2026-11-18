@@ -266,3 +266,141 @@ def test_holding_shows_the_current_price():
     snap["accounts"]["100k"]["prices"] = {"AAPL": 357.585}
     f = briefing.facts("close", snap, None, [], FIXED_NOW)
     assert "Holding AAPL, bought at $348.07, now $357.58 (stop $343.96, target $361.50)." in f
+
+
+# --------------------------------------------------------------------------- #
+# A brief fits a lock screen
+# --------------------------------------------------------------------------- #
+MONDAY_CLOSE = [      # the facts behind the 7-sentence fallback of 2026-11-16
+    "100k account: $99,348, down 0.2% today ($211).",
+    "Small account: $1,985, down 0.1% today ($2).",
+    "Holding AAPL, bought at $348.07, now $351.76 (stop $343.96, target $361.50).",
+    "Holding SERV, bought at $2.52, now $2.52 (stop $2.48, target $2.61).",
+    "Bought today: SERV.",
+    "Waiting on you: SPY buy 2 proposals (#128, #129).",
+]
+
+
+def _sentences(text):
+    return len(re.findall(r"[.!?]+(?=\s|$)", text))
+
+
+def test_the_plain_brief_is_three_sentences_on_one_screen():
+    text = briefing.template("close", MONDAY_CLOSE)
+    assert text == ("100k $99,348, down 0.2% ($211); Small $1,985, down 0.1% ($2). "
+                    "Holding AAPL, SERV; bought SERV. "
+                    "Waiting on you: SPY buy 2 proposals (#128, #129).")
+    assert briefing.guard_ok(text, MONDAY_CLOSE)       # it passes its own guard
+
+
+@pytest.mark.parametrize("facts_list", [
+    MONDAY_CLOSE,
+    ["Quiet day: Graywind made no decisions today.", "100k account: $99,348, flat today.",
+     "No open positions.", "No new buys today.", "Nothing needs you."],
+    ["Graywind's data is unavailable right now."],
+    MONDAY_CLOSE[:2] + [f"Holding SYM{i}, bought at $1.00." for i in range(12)]
+    + ["AAPL position closed in the 100k account.", "Bought today: A, B, C, D."]
+    + [f"Waiting on you: S{i} buy proposal (#{100 + i})." for i in range(3)],
+    MONDAY_CLOSE[:2] + [f"Waiting on you: SYMB{i} buy 2 proposals (#{100 + i}, #{200 + i})."
+                        for i in range(9)],
+])
+def test_the_plain_brief_always_fits(facts_list):
+    text = briefing.template("night", facts_list)
+    assert text and len(text) <= briefing.MAX_BRIEF_CHARS and _sentences(text) <= 3
+    for fact in facts_list:                     # what needs him is never dropped silently
+        if fact.startswith("Waiting on you"):
+            assert "aiting on you" in text
+    if "Nothing needs you." in facts_list:
+        assert "Nothing needs you." in text
+
+
+def test_guard_rejects_a_brief_too_long_for_a_lock_screen():
+    facts_list = ["100k account: $99,645, flat today.", "Nothing needs you."]
+    long = "Flat at $99,645. " + "The grid hums along and the suits keep printing. " * 4 + "Done."
+    assert _sentences(long) > 3 or len(long) > briefing.MAX_BRIEF_CHARS
+    two = "Flat at $99,645, and " + "the grid hums along while the suits keep printing, " * 4 + "choom."
+    assert _sentences(two) <= 3 and not briefing.guard_ok(two, facts_list)
+
+
+@pytest.mark.asyncio
+async def test_a_refused_version_gets_one_shorter_retry():
+    prompts = []
+
+    async def wordy_then_short(prompt):
+        prompts.append(prompt)
+        if len(prompts) == 1:
+            return "Flat at $99,645, " + "and the grid hums along, " * 12 + "choom."
+        return "Flat at $99,645. Nothing needs you."
+
+    facts_list = ["100k account: $99,645, flat today.", "Nothing needs you."]
+    out = await briefing.compose("night", facts_list, ask=wordy_then_short)
+    assert out == "Flat at $99,645. Nothing needs you."
+    assert len(prompts) == 2 and "under 140 characters" in prompts[1]
+
+
+@pytest.mark.asyncio
+async def test_two_refused_versions_fall_back_to_the_plain_brief():
+    calls = []
+
+    async def always_wrong(prompt):
+        calls.append(1)
+        return "You made $12,000 today."
+
+    facts_list = ["100k account: $99,645, flat today.", "Nothing needs you."]
+    out = await briefing.compose("night", facts_list, ask=always_wrong)
+    assert out == "100k $99,645, flat. Nothing needs you." and len(calls) == 2
+
+
+def test_a_standing_order_shows_in_the_brief_s_title(monkeypatch, tmp_path):
+    import orders
+    monkeypatch.setenv("MAVIS_ORDERS_FILE", str(tmp_path / "orders.json"))
+    titles = []
+
+    def send(title, text, *, dedupe):
+        titles.append(title)
+        return True
+
+    kw = dict(now=FIXED_NOW, ask=AsyncMock(return_value="Flat."), send=send,
+              snap=dummy_snap(decisions_total=1), news={"items": []})
+    briefing.run("night", **kw)
+    orders.apply(orders.hear("I'm away for 5 days, only call me if it's over 2 grand", FIXED_NOW),
+                 FIXED_NOW)
+    briefing.run("night", **kw)
+    assert titles == ["Johnny: night brief",
+                      "Johnny: night brief (away, calls over $2,000, until Tue Nov 17)"]
+
+
+def test_no_update_today_stays_a_whole_phrase():
+    facts_list = ["100k account: $101,000, no update for today.", "Nothing needs you."]
+    assert briefing.template("night", facts_list) == \
+        "100k $101,000, no update for today. Nothing needs you."
+
+
+@pytest.mark.asyncio
+async def test_a_blip_after_a_refused_version_still_gets_its_retry():
+    calls = []
+
+    async def ask(prompt):
+        calls.append(prompt)
+        if len(calls) == 1:
+            return "You made $12,000 today."           # refused: invented figure
+        if len(calls) == 2:
+            raise RuntimeError("429")
+        return "Flat at $99,645. Nothing needs you."
+
+    facts_list = ["100k account: $99,645, flat today.", "Nothing needs you."]
+    assert await briefing.compose("night", facts_list, ask=ask) == "Flat at $99,645. Nothing needs you."
+    assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_an_empty_reply_is_not_told_it_was_too_long():
+    prompts = []
+
+    async def ask(prompt):
+        prompts.append(prompt)
+        return "" if len(prompts) == 1 else "Flat at $99,645. Nothing needs you."
+
+    facts_list = ["100k account: $99,645, flat today.", "Nothing needs you."]
+    await briefing.compose("night", facts_list, ask=ask)
+    assert briefing.SHORTER not in prompts[1]

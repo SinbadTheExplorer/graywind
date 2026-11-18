@@ -93,6 +93,14 @@ def get(event_id: str) -> dict | None:
     return None
 
 
+def since(when: datetime) -> list[dict]:
+    """Events created at or after `when`, oldest first."""
+    data = _load_events(_events_path())
+    found = [ev for ev in data['events'] if _created(ev) and _created(ev) >= when]
+    found.sort(key=_created)
+    return found
+
+
 def pending_info() -> list[dict]:
     """All info‑urgency events that have not yet been delivered, oldest first."""
     path = _events_path()

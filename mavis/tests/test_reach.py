@@ -194,3 +194,75 @@ def test_a_typo_in_the_schedule_never_stops_an_alert(monkeypatch, tmp_path):
     sched = reach.load_schedule()
     now = datetime(2026, 11, 11, 9, 0, tzinfo=CT)
     assert reach.is_busy(now, sched) is False and reach.is_quiet(now, sched) is False
+
+
+# --------------------------------------------------------------------------- #
+# Standing orders: a call can become a text, an alert never becomes nothing
+# --------------------------------------------------------------------------- #
+import orders
+
+FREE = datetime(2026, 11, 17, 10, 0, tzinfo=CT)      # Tue 10:00: not busy, not quiet
+USD_2000 = {"kind": "usd", "value": 2000.0}
+
+
+@pytest.fixture
+def orders_file(tmp_path, monkeypatch):
+    monkeypatch.setenv('MAVIS_ORDERS_FILE', str(tmp_path / 'orders.json'))
+
+
+def _urgent(kind, ident):
+    return {'id': ident, 'kind': kind, 'urgency': 'urgent', 'text': 'Something happened.'}
+
+
+def _deliver(ev, now=FREE):
+    send = fake_send_capture()
+    return reach.deliver(ev, now, send=send, calls_today=lambda *_: 0), send.calls
+
+
+def test_under_a_limit_an_ordinary_alert_is_texted_not_dropped(orders_file):
+    orders.apply({"intent": "limit", "limit": USD_2000}, FREE)
+    for kind in ('drop', 'silent', 'state_unavailable', 'news_stale'):
+        how, calls = _deliver(_urgent(kind, kind))
+        assert how == 'text'
+        assert len(calls) == 1 and calls[0]['title'] == 'Johnny' and calls[0]['call_url'] is None
+
+
+def test_under_a_limit_a_loss_past_the_line_still_rings(orders_file):
+    orders.apply({"intent": "limit", "limit": USD_2000}, FREE)
+    how, calls = _deliver(_urgent('bigdrop', 'b1'))
+    assert how == 'call' and calls[0]['title'] == 'Johnny is calling'
+
+
+def test_texts_only_never_rings(orders_file):
+    orders.apply({"intent": "limit", "limit": {"kind": "none", "value": None}}, FREE)
+    assert _deliver(_urgent('bigdrop', 'b2'))[0] == 'text'
+
+
+def test_a_trip_with_the_usual_rules_rings_as_before(orders_file):
+    orders.apply(orders.hear("I'm going away for five days", FREE), FREE)
+    assert _deliver(_urgent('drop', 'd1'))[0] == 'call'
+
+
+def test_after_the_order_s_last_day_calls_are_back_untouched(orders_file):
+    orders.apply({"intent": "limit", "limit": USD_2000}, FREE)       # through Nov 24
+    assert _deliver(_urgent('drop', 'd2'), datetime(2026, 11, 24, 10, 0, tzinfo=CT))[0] == 'text'
+    # Wed 13:00: between the owner's two Wednesday class windows.
+    assert _deliver(_urgent('drop', 'd3'), datetime(2026, 11, 25, 13, 0, tzinfo=CT))[0] == 'call'
+
+
+def test_a_broken_orders_file_means_the_usual_rules(orders_file, tmp_path):
+    (tmp_path / 'orders.json').write_text('{"until": "garbage"')
+    assert _deliver(_urgent('drop', 'd4'))[0] == 'call'
+
+
+def test_the_order_ended_notice_is_a_text_even_when_a_call_is_possible(orders_file):
+    how, calls = _deliver(_urgent('orders_ended', 'e1'))
+    assert how == 'text' and len(calls) == 1
+
+
+def test_a_test_at_another_time_is_judged_by_the_order_in_force_then(orders_file):
+    orders.apply({"intent": "limit", "limit": USD_2000}, FREE)       # through Nov 24
+    send = fake_send_capture()
+    later = datetime(2026, 11, 25, 13, 0, tzinfo=CT)                 # after it ends
+    assert reach.deliver(_urgent('drop', 'd5'), FREE, send=send, calls_today=lambda *_: 0,
+                         decide_at=later) == 'call'

@@ -7,6 +7,7 @@ from typing import Any, Awaitable, Callable, List, Mapping, Optional
 
 import graywind_state
 import newsdesk
+import orders
 import push
 import providers
 
@@ -168,9 +169,76 @@ def facts(
 # --------------------------------------------------------------------------- #
 # 3. Template fallback
 # --------------------------------------------------------------------------- #
+# A brief is one glance at a locked phone, like the nightly text in the
+# owner's "Jarvis" reel ("31 questions answered. 14 new members. Nothing
+# needs you."). Past this many characters the lock screen cuts it off.
+MAX_BRIEF_CHARS = 200
+_ACCOUNT_FACT = re.compile(r"^(100k|Small) account: (.*)\.$")
+_DAY_PNL = re.compile(r" \(\$[\d,]+\)")
+
+
+def _fit(sentences: List[str]) -> Optional[str]:
+    text = " ".join(s for s in sentences if s)
+    return text if len(text) <= MAX_BRIEF_CHARS else None
+
+
 def template(kind: str, facts_list: List[str]) -> str:
-    prefix = "Close wrap: " if kind == "close" else "Night brief: "
-    return prefix + " ".join(facts_list)
+    """The plain brief, when Johnny's own version can't be trusted.
+
+    Same facts, packed into at most three sentences that fit a lock screen:
+    the money; what moved or what is held; what needs the owner. When it
+    does not fit, detail goes in this order: today's buys, the holdings,
+    the dollar figures after each percentage. Money and "waiting on you"
+    are never dropped. (The title already says which brief it is.)
+    """
+    money, moved, holding, bought, waiting, other = [], [], [], "", [], []
+    nothing = False
+    for fact in facts_list:
+        account = _ACCOUNT_FACT.match(fact)
+        if account:
+            # "down 0.2% today" -> "down 0.2%"; "no update for today" stays whole.
+            money.append(f"{account.group(1)} {re.sub(r'(%|flat) today', r'\1', account.group(2))}")
+        elif fact.startswith("Holding "):
+            holding.append(fact.split()[1].rstrip(",."))
+        elif fact.startswith("Bought today: "):
+            bought = "bought " + fact[len("Bought today: "):].rstrip(".")
+        elif fact.startswith("Waiting on you: "):
+            waiting.append(fact[len("Waiting on you: "):].rstrip("."))
+        elif fact == "Nothing needs you.":
+            nothing = True
+        elif fact.startswith("Quiet day"):
+            moved.append("Quiet day")
+        elif fact.startswith(("News on ", "Market: ", "No open positions", "No new buys",
+                              "News feed unavailable")):
+            continue        # colour for Johnny's version; the plain one sticks to the account
+        else:
+            other.append(fact)          # an event ("AAPL position closed..."), or no data
+    moved += [fact.rstrip(".") for fact in other]
+    held = ("Holding " + ", ".join(holding)) if holding else ""
+    needs = ("Waiting on you: " + "; ".join(waiting) + ".") if waiting else (
+        "Nothing needs you." if nothing else "")
+
+    def middle(*parts):
+        parts = [part for part in parts if part]
+        return "; ".join(parts) + "." if parts else ""
+
+    def first(short_money=False):
+        lines = [_DAY_PNL.sub("", m) for m in money] if short_money else money
+        return "; ".join(lines) + "." if lines else ""
+
+    for sentences in (
+        [first(), middle(*moved, held, bought), needs],
+        [first(), middle(*moved, held), needs],
+        [first(), middle(*moved), needs],
+        [first(True), middle(*moved), needs],
+        [first(True), needs],
+    ):
+        text = _fit(sentences)
+        if text:
+            return text
+    # Too much is waiting to list: say so rather than cut a figure in half.
+    return _fit([first(True), "More is waiting on you than fits here: open the dashboard."]) \
+        or "More is waiting on you than fits here: open the dashboard."
 
 
 # --------------------------------------------------------------------------- #
@@ -202,11 +270,12 @@ def _sentences(text: str) -> List[str]:
 def guard_ok(text: str, facts_list: List[str]) -> bool:
     """Can this version go out instead of the template?
 
-    Every number must come from the facts, there are at most 3 sentences,
-    a day's move keeps its direction (a loss never reads as a gain), and
-    "nothing needs you" is never said while something is waiting.
+    Every number must come from the facts, there are at most 3 sentences
+    and MAX_BRIEF_CHARS characters (it has to fit a lock screen), a day's
+    move keeps its direction (a loss never reads as a gain), and "nothing
+    needs you" is never said while something is waiting.
     """
-    if not text.strip():
+    if not text.strip() or len(text.strip()) > MAX_BRIEF_CHARS:
         return False
     if len(_sentence_re.findall(text)) > 3:
         return False
@@ -241,13 +310,19 @@ BRIEF_STYLE = (
     "You are Johnny, the owner's AI fixer: a jaded rocker ghost in the machine "
     "who runs his paper-trading bot while he gets on with life. Text him the "
     "way a calm, competent butler-AI would, with your own dry tech-noir edge: "
-    "short, confident, no headings, no lists, no markdown. At most 3 "
-    "sentences: first the money, then what moved or what's worth knowing, "
-    "then what needs him (or that nothing does). At most one touch of "
-    "sarcasm. You may call him 'choom' once. Use ONLY the facts given; you may "
-    "leave out the less important ones, but never change, round or invent a "
-    "number, name or quote."
+    "short, confident, no headings, no lists, no markdown. It is ONE glance "
+    "at a locked phone: at most 3 short sentences and under 170 characters "
+    "in total, no semicolons. First the money, then the single thing most "
+    "worth knowing, then what needs him (or that nothing does). At most one "
+    "touch of sarcasm. You may call him 'choom' once. Proposals waiting on "
+    "him are separate decisions: join them with 'and', never 'or'. Use ONLY the facts "
+    "given; leave out the less important ones, but never change, round or "
+    "invent a number, name or quote."
 )
+# Said only on the second try, after a first version failed the guard.
+SHORTER = ("\n\nYour last version was rejected: too long, or a figure was "
+           "changed. Write it again in under 140 characters, figures exactly "
+           "as given.")
 RETRY_AFTER_SECONDS = 8
 
 
@@ -266,16 +341,24 @@ async def compose(
               + "\n".join(f"- {f}" for f in facts_list))
     if retry_after is None:
         retry_after = RETRY_AFTER_SECONDS
-    raw = None
-    for attempt in range(2):     # once more after a rate limit or a blip
+    # At most two replies from the model and three requests: a rate limit or
+    # a blip waits and tries again, and a version the guard refused (usually
+    # too long for a lock screen) gets one shorter retry.
+    replies = 0
+    for _ in range(3):
         try:
             raw = (await ask(prompt) or "").strip()
-            break
         except Exception:  # noqa: BLE001 -- any failure falls back to the template
-            if attempt == 0 and retry_after:
+            if retry_after:
                 await asyncio.sleep(retry_after)
-    if raw and guard_ok(raw, facts_list):
-        return raw
+            continue
+        replies += 1
+        if raw and guard_ok(raw, facts_list):
+            return raw
+        if replies == 2:
+            break
+        if raw:
+            prompt += SHORTER
     return template(kind, facts_list)
 
 
@@ -313,6 +396,11 @@ def run(
     text = asyncio.run(compose(kind, facts_list, ask=ask))
 
     title = "Johnny: close wrap" if kind == "close" else "Johnny: night brief"
+    # While a standing order is on, every brief's title says so: an order
+    # that changes how he reaches the owner is never out of sight.
+    order = orders.load(now)
+    if order:
+        title += f" ({orders.tag(order)})"
     dedupe_key = f"brief:{kind}:{now.astimezone(CT).date().isoformat()}"
     if send is None:
         send = push.send

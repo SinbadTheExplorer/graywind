@@ -3,9 +3,10 @@
     python jobs.py news                 hourly: fetch headlines
     python jobs.py watch                every 15 min: look for trouble, push urgent events
     python jobs.py brief close|night    15:15 and 21:00 CT, Mon-Fri
-    python jobs.py test-event [--at ISO] [--text TEXT]
+    python jobs.py test-event [--at ISO] [--text TEXT] [--kind KIND]
                                         push a fake urgent event now (as if at --at),
-                                        to check text-vs-call by hand
+                                        to check text-vs-call by hand; --kind bigdrop
+                                        is a loss past the owner's standing-order line
 
 Exit status is 1 on failure, so systemd's OnFailure pages the owner.
 """
@@ -62,12 +63,22 @@ def brief_job(kind: str, now=None) -> str:
     return text
 
 
-def test_event(at=None, text=TEST_TEXT) -> str:
-    """A real push of a fake urgent event, decided as if it were `at`."""
+TEST_KINDS = ("test", "bigdrop")
+
+
+def test_event(at=None, text=TEST_TEXT, kind="test") -> str:
+    """A real push of a fake urgent event, decided as if it were `at`.
+
+    With a standing order on, the default kind is texted like any ordinary
+    alert; kind "bigdrop" stands for a loss past the owner's line, the one
+    thing that still rings.
+    """
+    if kind not in TEST_KINDS:
+        raise ValueError(f"kind must be one of {TEST_KINDS}")
     now = datetime.now(timezone.utc)
     if at is not None and at.tzinfo is None:
         at = at.replace(tzinfo=CT)          # a bare time means Chicago, not the server's Berlin
-    ev = events.add("test", "urgent", text, key=f"test:{now.isoformat()}", now=now)
+    ev = events.add(kind, "urgent", text, key=f"test:{now.isoformat()}", now=now)
     return reach.deliver(ev, now, decide_at=at)
 
 
@@ -82,6 +93,7 @@ def main(argv=None) -> int:
     test.add_argument("--at", type=datetime.fromisoformat,
                       help="decide as if it were this time (ISO, with offset)")
     test.add_argument("--text", default=TEST_TEXT)
+    test.add_argument("--kind", default="test", choices=TEST_KINDS)
     argv = list(sys.argv[1:] if argv is None else argv)
     # systemd instance names can't hold a space: "brief-close" = "brief close".
     if argv and argv[0].startswith("brief-"):
@@ -95,7 +107,7 @@ def main(argv=None) -> int:
         elif args.job == "brief":
             print(brief_job(args.kind))
         else:
-            print(test_event(args.at, args.text))
+            print(test_event(args.at, args.text, args.kind))
     except Exception as exc:  # noqa: BLE001 -- one line in the journal, then exit 1
         print(f"jobs: {args.job} failed: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 1

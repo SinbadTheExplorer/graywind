@@ -2,6 +2,8 @@
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+import pytest
+
 import jobs
 
 CT = ZoneInfo("America/Chicago")
@@ -12,7 +14,7 @@ def test_cli_dispatches_each_subcommand(monkeypatch):
     monkeypatch.setattr(jobs, "news_job", lambda: seen.append("news"))
     monkeypatch.setattr(jobs.watch, "run", lambda: seen.append("watch"))
     monkeypatch.setattr(jobs, "brief_job", lambda kind: seen.append(f"brief:{kind}") or "ok")
-    monkeypatch.setattr(jobs, "test_event", lambda at, text: seen.append("test") or "text")
+    monkeypatch.setattr(jobs, "test_event", lambda at, text, kind: seen.append("test") or "text")
     for argv in (["news"], ["watch"], ["brief", "close"], ["brief", "night"], ["test-event"]):
         assert jobs.main(argv) == 0
     assert seen == ["news", "watch", "brief:close", "brief:night", "test"]
@@ -90,3 +92,28 @@ def test_brief_takes_at_most_three_info_events(monkeypatch):
     monkeypatch.setattr(jobs.briefing, "run", lambda kind, now=None, info_events=None: "ok")
     jobs.brief_job("night")
     assert len(jobs.events.pending_info()) == 2
+
+
+def test_a_test_event_can_stand_for_a_loss_past_the_owner_s_line(monkeypatch):
+    """Done criterion 2 by hand: with a $2,000 order on, an ordinary test
+    alert is a text and `--kind bigdrop` rings."""
+    import orders
+    import push
+    sent = []
+    monkeypatch.setattr(push, "send", lambda title, body, **kw: sent.append(title) or True)
+    monkeypatch.setattr(push, "calls_today", lambda now=None: 0)
+    tue_free = datetime(2026, 11, 17, 10, 0, tzinfo=CT)
+    orders.apply({"intent": "limit", "limit": {"kind": "usd", "value": 2000.0}})
+    assert jobs.test_event(tue_free) == "text"
+    assert jobs.test_event(tue_free, kind="bigdrop") == "call"
+    assert sent == ["Johnny", "Johnny is calling"]
+    with pytest.raises(ValueError):
+        jobs.test_event(tue_free, kind="drop")
+
+
+def test_kind_is_a_command_line_option(monkeypatch):
+    seen = []
+    monkeypatch.setattr(jobs, "test_event", lambda at, text, kind: seen.append(kind) or "call")
+    assert jobs.main(["test-event", "--kind", "bigdrop"]) == 0
+    assert jobs.main(["test-event"]) == 0
+    assert seen == ["bigdrop", "test"]

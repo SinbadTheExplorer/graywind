@@ -87,7 +87,9 @@ def _read_pending(file_path: Path) -> List[Dict[str, Any]]:
         out.append(
             {
                 "symbol": r.get("symbol").strip(),
-                "issue": r.get("issue_number"),
+                # No issue number = Graywind placed it without asking (the
+                # auto-approved tiers): nothing is waiting on the owner.
+                "issue": (r.get("issue_number") or "").strip() or None,
                 "side": r.get("side"),
                 "qty": _parse_float(r.get("qty")),
                 "price": _parse_float(r.get("price_at_proposal")),

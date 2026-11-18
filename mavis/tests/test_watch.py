@@ -166,3 +166,71 @@ def test_delivery_failure_still_saves_baseline():
     # next run confirms it, and the one after doesn't repeat it.
     assert len(run(THU_10AM + timedelta(minutes=15), snap=snap(positions=()))) == 1
     assert run(THU_10AM + timedelta(minutes=30), snap=snap(positions=())) == []
+
+
+# --------------------------------------------------------------------------- #
+# Standing orders
+# --------------------------------------------------------------------------- #
+import orders
+
+USD_2000 = {"kind": "usd", "value": 2000.0}
+
+
+def test_under_an_order_a_loss_crosses_one_percent_then_the_owner_s_line():
+    """-1.5% is the usual 'drop' (a text under the order); when the same
+    day's loss passes $2,000 a separate 'bigdrop' fires, once."""
+    orders.apply({"intent": "limit", "limit": USD_2000}, THU_10AM)
+    run(THU_10AM)
+    out = Deliveries()
+    run(THU_10AM, out, snap=snap(equity=98500.0, prev=100000.0))
+    run(THU_10AM + timedelta(minutes=15), out, snap=snap(equity=97900.0, prev=100000.0))
+    run(THU_10AM + timedelta(minutes=30), out, snap=snap(equity=97000.0, prev=100000.0))
+    assert [e["kind"] for e in out] == ["drop", "bigdrop"]
+    assert out[1]["text"] == ("100k account is down 2.1% today ($2,100), now $97,900. "
+                              "That's past your $2,000 line.")
+
+
+def test_a_line_under_one_percent_fires_on_its_own():
+    orders.apply({"intent": "limit", "limit": {"kind": "usd", "value": 500.0}}, THU_10AM)
+    run(THU_10AM)
+    out = Deliveries()
+    run(THU_10AM, out)                      # -0.65%, $656: under 1%, past $500
+    assert [e["kind"] for e in out] == ["bigdrop"]
+
+
+def test_a_percent_line_works_the_same():
+    orders.apply({"intent": "limit", "limit": {"kind": "pct", "value": 3.0}}, THU_10AM)
+    run(THU_10AM)
+    out = Deliveries()
+    run(THU_10AM, out, snap=snap(equity=98000.0, prev=100000.0))
+    run(THU_10AM + timedelta(minutes=15), out, snap=snap(equity=96900.0, prev=100000.0))
+    assert [e["kind"] for e in out] == ["drop", "bigdrop"]
+    assert out[1]["text"].endswith("That's past your 3% line.")
+
+
+def test_without_an_order_nothing_changes():
+    run(THU_10AM)
+    out = Deliveries()
+    run(THU_10AM, out, snap=snap(equity=90000.0, prev=100000.0))
+    assert [e["kind"] for e in out] == ["drop"]
+
+
+def test_an_order_that_runs_out_is_announced_once():
+    orders.apply({"intent": "limit", "limit": USD_2000}, THU_10AM)     # through Nov 19
+    run(THU_10AM)
+    last_day = datetime(2026, 11, 19, 10, 0, tzinfo=CT)
+    out = Deliveries()
+    run(last_day, out, snap=snap(day="2026-11-19", last_decision=last_day))
+    assert out == []
+    midnight = datetime(2026, 11, 20, 0, 5, tzinfo=CT)
+    run(midnight, out, snap=snap(day="2026-11-20", last_decision=midnight))
+    assert out == []                                  # not in quiet hours: waits for the morning
+    assert orders.load(midnight) is None              # ...but it already stopped applying
+    day_after = datetime(2026, 11, 20, 10, 0, tzinfo=CT)
+    kw = dict(snap=snap(day="2026-11-20", last_decision=day_after))
+    run(day_after, out, **kw)
+    run(day_after + timedelta(minutes=15), out, **kw)
+    assert [e["kind"] for e in out] == ["orders_ended"]
+    assert out[0]["text"] == ("Your standing order (calls over $2,000) ended Thursday, "
+                              "November 19. Back to the usual rules on when I call.")
+    assert orders.load(day_after) is None

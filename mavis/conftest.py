@@ -34,5 +34,6 @@ def _isolated_report_files(tmp_path, monkeypatch):
     """Johnny Reports state (news, events, briefs, pushes) stays in tmp."""
     for var, name in (("MAVIS_NEWS_FILE", "news.json"), ("MAVIS_EVENTS_FILE", "events.json"),
                       ("MAVIS_WATCH_FILE", "watch.json"), ("MAVIS_SCHEDULE_FILE", "schedule.json"),
-                      ("MAVIS_PUSH_FILE", "pushes.json"), ("MAVIS_GRAYWIND_REPO", "graywind-state")):
+                      ("MAVIS_PUSH_FILE", "pushes.json"), ("MAVIS_GRAYWIND_REPO", "graywind-state"),
+                      ("MAVIS_ORDERS_FILE", "orders.json")):
         monkeypatch.setenv(var, str(tmp_path / name))

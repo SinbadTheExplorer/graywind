@@ -17,6 +17,7 @@ import os
 import sys
 import tempfile
 import time
+from datetime import datetime, timezone
 from urllib.parse import urlsplit
 import threading
 from pathlib import Path
@@ -28,8 +29,11 @@ import alerts
 import auth
 import call
 import events
+import graywind_state
 import guards
 import mood
+import orders
+import reach
 import usage
 from rate_limit import check_rate_limit
 from avatar import brain as avatar_brain
@@ -315,13 +319,103 @@ def _call_canned(moment: str) -> bytes | None:
     return _read_line(found[1]) if found else None
 
 
+def _waiting_symbols(now) -> list | None:
+    """Symbols with a proposal waiting on the owner; None if unknown."""
+    try:
+        snap = graywind_state.snapshot(graywind_state.repo_path(), now)
+    except Exception:  # noqa: BLE001 -- the recap just leaves the sentence out
+        return None
+    if not snap or not snap.get("ok"):
+        return None
+    return list(dict.fromkeys(p["symbol"] for p in snap.get("pending", [])))
+
+
+def _is_news(event: dict) -> bool:
+    """An alert about the world, for the "I'm home" recap: not a hand-fired
+    test push (jobs.py test-event) and not his own housekeeping."""
+    return (event.get("kind") != "test" and event.get("kind") not in reach.TEXT_ONLY_KINDS
+            and not str(event.get("key", "")).startswith("test:"))
+
+
+class OrdersDesk:
+    """One call's ear for the owner's standing orders (see orders.py).
+
+    Heard before the brain: "I'm going away for five days", "only call me
+    if it's over two grand", "I'm home". Anything else returns None and is
+    answered as usual. What he says back is built from the STORED order, so
+    a mishearing is audible. No model call, so nothing is charged.
+    """
+
+    def __init__(self, key_id: str):
+        self.key_id = key_id
+        # True for the one utterance after he asks "What's worth calling you for?"
+        self.expecting = False
+
+    def reply(self, said: str, now: datetime | None = None) -> str | None:
+        now = now or datetime.now(timezone.utc)
+        expecting, self.expecting = self.expecting, False
+        try:
+            heard = orders.hear(said, now, expecting=expecting)
+        except Exception as exc:  # noqa: BLE001 -- a matcher bug must not cost an answer
+            print(f"call: orders.hear failed: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return None
+        if heard is None:
+            return None
+        intent = heard["intent"]
+        try:
+            if intent == "ask":
+                return orders.say_ask(orders.load(now))
+            if intent == "home":
+                order = orders.load(now)
+                if order is None:
+                    return None         # no order on: "I'm home" is just talk
+                sent = [ev for ev in events.since(datetime.fromisoformat(order["set"]))
+                        if _is_news(ev)]
+                text = orders.say_home(order, sent, _waiting_symbols(now))
+                orders.clear()
+            else:
+                order = orders.apply(heard, now)
+                if intent == "away":
+                    text, self.expecting = orders.say_away(heard, order)
+                elif intent == "limit":
+                    text = orders.say_limit(order)
+                else:
+                    text = orders.say_usual(order)
+        except Exception as exc:  # noqa: BLE001
+            # Never "Understood" for an order that was not stored.
+            print(f"call: order not stored: {type(exc).__name__}: {exc}", file=sys.stderr)
+            return orders.SAY_FAILED
+        # The audit log keeps only its own short list of fields (usage.py):
+        # the intent as "kind", the stored rule as "which". Never the words.
+        _audit("order", self.key_id, kind=intent, which=orders.tag(order))
+        return text
+
+
+def _orders_desk(rec: auth.KeyRecord) -> OrdersDesk | None:
+    """Only the owner gives standing orders. MAVIS_CALL_ORDERS=off in the
+    server's env turns the desk off without a deploy (an order already
+    stored keeps applying until it ends or the file is removed)."""
+    if rec.scope != "owner":
+        return None
+    if os.environ.get("MAVIS_CALL_ORDERS", "on").strip().lower() == "off":
+        return None
+    return OrdersDesk(rec.id)
+
+
 def _call_deps(rec: auth.KeyRecord, alert: str | None = None) -> call.CallDeps:
     from app import _answer_events    # app imports this module
+
+    desk = _orders_desk(rec)
 
     async def transcribe(wav: bytes) -> str:
         return await _call_transcribe(rec, wav)
 
     async def answer(question: str):
+        if desk is not None:
+            said = await asyncio.to_thread(desk.reply, question)
+            if said is not None:
+                yield said
+                return
         async for event in _answer_events(question, CALL_MAX_CHARS, rec):
             if "error" in event:
                 raise call.AnswerError(event["error"])

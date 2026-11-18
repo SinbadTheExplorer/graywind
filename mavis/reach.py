@@ -4,6 +4,7 @@ from datetime import datetime, time
 from zoneinfo import ZoneInfo
 
 import jsonfile
+import orders
 import push
 import events
 
@@ -86,6 +87,10 @@ def is_quiet(now: datetime, sched: dict | None = None) -> bool:
     return t >= start or t < end
 
 
+# Housekeeping he must be told about but never rung for.
+TEXT_ONLY_KINDS = frozenset({'orders_ended'})
+
+
 def deliver(event: dict, now: datetime | None = None, *, send=None, calls_today=None,
             decide_at: datetime | None = None) -> str:
     """
@@ -104,8 +109,14 @@ def deliver(event: dict, now: datetime | None = None, *, send=None, calls_today=
     already_busy = is_busy(when, sched)
     already_quiet = is_quiet(when, sched)
 
+    # The owner's standing order (orders.py) can turn this call into a
+    # text, never into nothing: whatever may not ring is texted below.
+    allowed = (event.get('kind') not in TEXT_ONLY_KINDS
+               and orders.may_call(orders.load(when), event))
+
     # decide whether we can place a call
-    if urgent and not already_busy and not already_quiet and calls_today(now) < push.MAX_CALLS_PER_DAY:
+    if (urgent and allowed and not already_busy and not already_quiet
+            and calls_today(now) < push.MAX_CALLS_PER_DAY):
         # phone call
         title = 'Johnny is calling'
         body = f"{event['text']} Tap to answer."

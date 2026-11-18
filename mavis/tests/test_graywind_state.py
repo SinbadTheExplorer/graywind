@@ -142,6 +142,21 @@ def test_pending_dedupes_issue_across_accounts(tmp_path):
     assert snap["pending"][0]["side"] == "buy"
 
 
+def test_a_row_with_no_issue_number_is_not_waiting_on_the_owner(tmp_path):
+    """Graywind's auto-approved tiers leave the issue blank. On 2026-11-16
+    that reached the brief as 'Waiting on you: SERV buy proposal (#).'"""
+    write_csv(
+        tmp_path / "state" / "pending_trades.csv",
+        ["symbol", "issue_number", "side", "qty", "price_at_proposal", "stop_price", "target_price", "tier", "proposed_date"],
+        [
+            ["SPY", "128", "buy", "159.3694", "749.43", "", "", "1", "2026-11-16"],
+            ["SERV", "", "buy", "1897.0688", "2.515", "2.46", "2.59", "3", "2026-11-16"],
+        ],
+    )
+    snap = gs.snapshot(tmp_path, datetime(2026, 11, 16, 15, 15, tzinfo=gs.CT))
+    assert [(p["symbol"], p["issue"]) for p in snap["pending"]] == [("SPY", "128")]
+
+
 def test_last_decision_is_newest_across_accounts(tmp_path):
     # Account 100k: older decision
     d1 = tmp_path / "state" / "decision_log.csv"
