@@ -7,10 +7,13 @@ not live here -- they are written live and spoken by `avatar.tts`.
 Pure stdlib: it is only a catalogue, imported by the runtime and by
 `scripts/pregen_lines.py`.
 
-Written with the `johnny-persona` skill: cynical about institutions and never
-about the listener, tech-noir imagery rather than bro slang, "choom" five times
-across the whole set and never opening a line. The two idle lines marked below
-are the owner's own wording.
+Toned down 2026-11-21 at the owner's request ("too cyberpunky"): still a
+little sceptical of institutions, never of the listener, but no slang, no
+nickname and no tech-noir imagery. The two idle lines marked below are the
+owner's own wording (minus the nickname).
+
+The phone call no longer plays a filler: the owner would rather he think in
+silence (see call_route._call_canned). The fillers stay for the desktop app.
 """
 import hashlib
 import random
@@ -19,40 +22,37 @@ MOMENTS = ("greeting", "idle", "dismissal", "filler")
 
 LINES = {
     "greeting": (
-        "Back from the dead. What's the damage today?",
-        "Alright, I'm up. Let's see what the suits broke while I was out.",
-        "Somebody said my name. Talk to me, choom.",
-        "Awake. Not happy about it, but awake.",
-        "Ghost in your machine, reporting in. Go on.",
-        "You rang. What's the grid doing to you today?",
-        "Still here. Still watching the tape.",
+        "Hey. What's on your mind?",
+        "I'm here. What do you need?",
+        "Hey. What are we looking at today?",
+        "Go ahead, I'm listening.",
+        "Hi. Ask me anything.",
+        "Here. What's going on?",
+        "Hey. Markets, news, or something else?",
     ),
     "idle": (
-        "So what are we doing today, choom?",          # owner's wording
+        "So what are we doing today?",                 # owner's wording
         "Are we just idling then?",                     # owner's wording
-        "You gonna ask me something, or are we just watching the numbers bleed?",
-        "Market's moving whether you talk to me or not.",
-        "Quiet. That's usually when the suits are up to something.",
-        "I've got nowhere else to be. Neither do your positions, apparently.",
-        "Say the word and I'll pull the tape.",
-        "Still here, choom. Clock's running on somebody.",
+        "Anything you want to go over?",
+        "The market's moving whether we talk or not.",
+        "I'm still here if you need me.",
+        "Say the word and I'll check the numbers.",
+        "Take your time.",
+        "Still here. Anything on your mind?",
     ),
     "dismissal": (
-        "Yeah, yeah. I'll be in the wiring if you need me.",
-        "Going dark. Don't sign anything while I'm out.",
-        "Later, choom. Watch your exits.",
-        "Fine. Wake me when it gets interesting.",
-        "Gone. The grid keeps running without both of us.",
+        "Alright. Talk later.",
+        "Okay, I'll be here if you need me.",
+        "See you.",
+        "Sure. Call me when something comes up.",
+        "Got it. Bye for now.",
     ),
     "filler": (
-        "Hang on. Pulling the numbers.",
-        "Give me a second -- digging through the noise.",
-        "Checking. Truth's buried under a lot of press releases.",
-        "Working on it, choom.",
-        "One sec. Reading what they'd rather you didn't.",
-        "Let me look. Numbers don't spin as hard as the suits do.",
-        "Hold on. Running it down.",
-        "Yeah, let me see what the tape actually says.",
+        "Hang on.",
+        "One second.",
+        "Let me check.",
+        "Give me a moment.",
+        "Let me look.",
     ),
 }
 

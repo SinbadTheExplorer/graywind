@@ -192,8 +192,8 @@ async def _answer_events(query: str, max_chars: int | None, rec, *, alert: str |
         instruction = OPENING_INSTRUCTION
         refusal = None
     elif wants_news:
-        # Before the fetch, so he is already talking while it runs.
-        yield dict(delta=news.random.choice(news.OPENERS) + " ")
+        # No spoken opener before the fetch (owner, 2026-11-21): he thinks in
+        # silence while the orb shows it, then answers.
         hits = await news.headlines(query)
         context = news.format_context(hits)
         instruction, max_chars = news.INSTRUCTION, news.NEWS_MAX_CHARS

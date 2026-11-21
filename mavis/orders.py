@@ -478,7 +478,7 @@ def say_away(heard: dict, order: dict) -> tuple[str, bool]:
                    f"{_count(heard['days'], 'day')}, through {_day(order)}.")
     if order.get("limit") is None:
         return f"{opening} What's worth calling you for?", True
-    return f"{opening} {_rule_sentence(order)} One brief a night, so you know the wiring's still live.", False
+    return f"{opening} {_rule_sentence(order)} One brief a night, so you know I'm still running.", False
 
 
 def say_limit(order: dict) -> str:
@@ -488,7 +488,7 @@ def say_limit(order: dict) -> str:
 
 def say_usual(order: dict) -> str:
     return (f"Usual rules it is, through {_day(order)}. Nothing changes about when I call. "
-            "One brief a night, choom.")
+            "One brief a night.")
 
 
 def say_ask(order: dict | None) -> str:
@@ -515,7 +515,7 @@ def say_home(order: dict, sent: list, waiting: list | None = None) -> str:
         recap += f" Waiting on you: {', '.join(waiting)}."
     elif waiting is not None:
         recap += " Nothing's waiting on you."
-    opening = "Welcome back, choom." if order.get("away") else "Done, choom."
+    opening = "Welcome back." if order.get("away") else "Done."
     return f"{opening} {recap} Standing order's off. Usual rules."
 
 

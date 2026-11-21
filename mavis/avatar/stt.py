@@ -13,7 +13,7 @@ GROQ_STT_MODEL = "whisper-large-v3-turbo"
 # that information" for the watchlist that was sitting in the corpus
 # (2026-10-01). The prompt is Whisper's vocabulary hint, not an instruction.
 GROQ_STT_PROMPT = ("Johnny, Graywind, watchlist, macro gate, VIX gate, tier pools, "
-                   "drawdown breaker, deflated Sharpe, Bullion, the Fed, choom.")
+                   "drawdown breaker, deflated Sharpe, Bullion, the Fed.")
 
 
 class STTError(RuntimeError):

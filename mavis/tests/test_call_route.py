@@ -919,3 +919,8 @@ async def test_orders_reach_the_real_audit_log_with_nothing_dropped(monkeypatch)
     assert entry["event"] == "order" and entry["kind"] == "limit"
     assert entry["which"].startswith("calls over $2,000, until ")
     assert "dropped" not in entry
+
+
+def test_call_plays_no_filler():
+    """Owner, 2026-11-21: he thinks in silence on a call, no "hang on" lines."""
+    assert call_route._call_canned("filler") is None

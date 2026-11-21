@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 
 import app as app_module
 import auth
+import guards
 import rate_limit
 
 
@@ -98,7 +99,7 @@ def test_stream_over_cap_says_tapped_out_and_never_calls_groq(client, monkeypatc
     owner = auth.lookup("secret123")
     usage.record(owner, "llm", owner.per_day_llm)
     lines = _spoken(client, "what is the capital of France")
-    assert lines == [{"error": "I'm tapped out for today, choom. Call me tomorrow."}]
+    assert lines == [{"error": guards.TAPPED_OUT}]
 
 
 def test_each_answer_is_counted_once(client, monkeypatch):
@@ -311,9 +312,8 @@ def test_news_is_answered_from_headlines_fetched_now(client, monkeypatch):
 
     lines = _spoken(client, "what's the news")
 
-    # He starts talking before the feed is fetched.
-    assert lines[0]["delta"].strip() in news.OPENERS
-    assert lines[1] == {"delta": "Yields up, says Reuters."}
+    # No stall line before the answer: he thinks in silence.
+    assert lines[0] == {"delta": "Yields up, says Reuters."}
     assert "Reuters" in seen["context"] and "24-year high" in seen["context"]
     assert seen["instruction"] == news.INSTRUCTION
     assert seen["max_chars"] == news.NEWS_MAX_CHARS       # not the caller's 200
@@ -333,8 +333,8 @@ def test_news_with_no_feed_says_so_instead_of_reciting_from_memory(client, monke
 
     lines = _spoken(client, "what's the news")
 
-    assert lines[1]["delta"] == news.UNAVAILABLE
-    assert lines[2]["grounded"] is False
+    assert lines[0]["delta"] == news.UNAVAILABLE
+    assert lines[1]["grounded"] is False
 
 
 def test_the_news_debate_gate_is_a_project_question_not_a_news_request(client, monkeypatch):

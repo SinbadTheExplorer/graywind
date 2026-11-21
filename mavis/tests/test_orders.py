@@ -364,8 +364,8 @@ def test_the_recap_counts_calls_and_texts():
     quiet = orders.say_home(order, [], [])
     assert "no calls, no alerts" in quiet and "Nothing's waiting on you." in quiet
     assert "waiting" not in orders.say_home(order, [], None).lower()     # unknown: say nothing
-    assert said.startswith("Welcome back, choom.")
-    assert orders.say_home(_order(USD_2000, away=False), [], []).startswith("Done, choom.")
+    assert said.startswith("Welcome back.")
+    assert orders.say_home(_order(USD_2000, away=False), [], []).startswith("Done.")
 
 
 def test_asking_with_and_without_an_order():

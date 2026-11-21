@@ -67,6 +67,6 @@ def test_catalogue_shape_is_pinned():
     offline, so a silent shrink is expensive to notice and expensive to undo.
     """
     assert {m: len(t) for m, t in lines.LINES.items()} == {
-        "greeting": 7, "idle": 8, "dismissal": 5, "filler": 8,
+        "greeting": 7, "idle": 8, "dismissal": 5, "filler": 5,
     }
-    assert len(lines.all_lines()) == 28
+    assert len(lines.all_lines()) == 25

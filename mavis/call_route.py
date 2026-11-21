@@ -273,7 +273,7 @@ async def _call_transcribe(rec: auth.KeyRecord, wav: bytes) -> str:
         wav, seconds = guards.normalize_wav(wav)
     except guards.TooLong as exc:
         await asyncio.to_thread(_audit, "bad_audio", rec.id, reason="too long")
-        raise call.AnswerError("Too long for me, choom. Keep it under "
+        raise call.AnswerError("That was too long for me. Keep it under "
                                f"{int(guards.MAX_UTTERANCE_SECONDS)} seconds.") from exc
     except guards.BadAudio as exc:
         await asyncio.to_thread(_audit, "bad_audio", rec.id, reason=str(exc))
@@ -314,6 +314,10 @@ def _read_line(path: str) -> bytes | None:
 
 
 def _call_canned(moment: str) -> bytes | None:
+    # No "hang on" filler on a call (owner, 2026-11-21): he thinks in silence
+    # while the orb shows it, rather than repeating the same few lines.
+    if moment == "filler":
+        return None
     canned_voice = _canned_voice    # loaded before run_call starts
     found = canned_voice.path_for(moment) if canned_voice else None
     return _read_line(found[1]) if found else None

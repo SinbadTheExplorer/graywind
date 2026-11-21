@@ -23,9 +23,14 @@ const STATE_CLIP = {listening: 'idle', speaking: 'idle', thinking: 'smoking'};
 
 // ---------------- mic / VAD ----------------
 const RATE = 16000, FRAME = 320;             // 20 ms frames
-const PREROLL_FRAMES = 15, END_FRAMES = 35;  // 300 ms, 700 ms
-const MIN_FRAMES = 15, MAX_FRAMES = 750;     // 300 ms, 15 s
+// END_FRAMES: how much silence means you're done. 1 s (was 0.7 s until
+// 2026-11-21): a pause between two sentences must not cut you off.
+const PREROLL_FRAMES = 15, END_FRAMES = 50;  // 300 ms, 1 s
+const MIN_FRAMES = 15, MAX_FRAMES = 1250;    // 300 ms, 25 s (server allows 30)
 const START_FRAMES = 3, MIN_THRESHOLD = 0.012;
+// Carrying on while he thinks throws his answer away, so a cough or a click
+// must not count: it takes 240 ms of voice (still inside the 300 ms pre-roll).
+const RESUME_FRAMES = 12;
 // Talking over him. While he speaks the mic still hears a little of him (what
 // echo cancelling leaves behind), so it takes more to count as you: louder
 // than that leftover by a wide margin, and for longer. Mutable via __johnny.barge.
@@ -343,7 +348,10 @@ function stopMic(){
 
 const V = {floor: 0.004, above: 0, below: 0, talking: false, pre: [], frames: [], echo: 0.01, over: 0};
 function resetVad(){ V.above = V.below = V.over = 0; V.talking = false; V.pre = []; V.frames = []; }
-function canListen(){ return S.inCall && S.state === 'listening' && !S.muted && !busy(); }
+function canListen(){ return S.inCall && (S.state === 'listening' || canResume()) && !S.muted && !busy(); }
+// You paused, he started thinking, and you carried on before he said a word:
+// he drops that answer and waits for the whole question (S.lastSent + the rest).
+function canResume(){ return S.state === 'thinking' && !!S.lastSent && !S.dropping; }
 // He is audibly talking and may be talked over (not during his goodbye).
 function canBarge(){
   return S.inCall && S.interrupt && !S.muted && !!S.source && !S.endAfterPlayback && !S.dropping
@@ -382,7 +390,10 @@ function vadFrame(f){
     V.floor += (rms - V.floor) * 0.05;          // learn the room while quiet
     V.pre.push(f); if (V.pre.length > PREROLL_FRAMES) V.pre.shift();
     V.above = rms > threshold ? V.above + 1 : 0;
-    if (V.above >= START_FRAMES) { V.talking = true; V.frames = V.pre.slice(); V.pre = []; V.below = 0; }
+    if (V.above >= (canResume() ? RESUME_FRAMES : START_FRAMES)) {
+      if (canResume()) { const sofar = S.lastSent; S.lastSent = null; interrupt(sofar.concat(V.pre)); return; }
+      V.talking = true; V.frames = V.pre.slice(); V.pre = []; V.below = 0;
+    }
     return;
   }
   V.frames.push(f);
@@ -409,6 +420,7 @@ function wav(frames){
 function sendUtterance(frames){
   if (!S.ws || S.ws.readyState !== WebSocket.OPEN) return;
   S.ws.send(wav(frames));
+  S.lastSent = frames;      // kept until he answers, in case you weren't finished
   setState('thinking'); setMood('neutral'); fadeTo('smoking');
 }
 
@@ -426,7 +438,7 @@ async function startCall(){
 }
 function openCall(){
   S.inCall = true; S.endAfterPlayback = false; S.muted = false; S.openedAt = performance.now();
-  S.interrupt = true; S.dropping = false;
+  S.interrupt = true; S.dropping = false; S.lastSent = null;
   show('screen-call'); setState('connecting…'); $('timer').textContent = '00:00';
   if ('wakeLock' in navigator) navigator.wakeLock.request('screen').then(l => S.wakeLock = l).catch(() => {});
 
@@ -475,6 +487,7 @@ function onMessage(data){
   if (!msg) { enqueue(data); return; }
   if (msg.type === 'state') {
     setState(msg.state); fadeTo(STATE_CLIP[msg.state] || 'idle');
+    if (msg.state !== 'thinking') S.lastSent = null;      // he's answering (or gave up): too late to add to it
     if (msg.state === 'thinking') setMood('neutral');     // a new question: a clean slate
   }
   else if (msg.type === 'caption') {      // shown, with its mood, when its audio starts

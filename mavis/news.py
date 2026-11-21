@@ -9,7 +9,6 @@ A fetch that fails returns no headlines, and the caller says so out loud. He
 must never fall through to the model's memory for "the news": it would recite
 old events in the same confident tone, and nobody could hear the difference.
 """
-import random
 import re
 import time
 import xml.etree.ElementTree as ET
@@ -43,16 +42,9 @@ INSTRUCTION = (
     "Do not add any event, figure or detail that is not in the headlines. "
     "Start straight on the first headline: an opening line has already been said."
 )
-# Said at once, before the feed is even fetched. The headlines take 2-3s to
-# fetch and write up (measured 2026-10-01), which tripped the filler line and
-# put his first word past 6s; this is spoken in under a second and is long
-# enough to cover most of the wait. Must read naturally in front of
-# UNAVAILABLE too.
-OPENERS = (
-    "Alright. Let me pull what the wires are carrying today.",
-    "The news. Let me see what they're feeding the grid this morning.",
-    "Give me a second, I'm pulling the wires.",
-)
+# The spoken OPENERS ("Let me pull what the wires are carrying...") that used
+# to cover the 2-3 s fetch were removed 2026-11-21: the owner would rather he
+# think in silence than repeat stall lines.
 UNAVAILABLE = (
     "Can't reach the news feed right now, and I'm not going to recite "
     "yesterday's world from memory. Try me again in a minute."

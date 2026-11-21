@@ -127,9 +127,9 @@ def deliver(event: dict, now: datetime | None = None, *, send=None, calls_today=
     else:
         # plain text notification (also used for non‑urgent events)
         title = 'Johnny'
-        # lower‑case the first character of the text (preserve rest)
+        # the event's own sentence, as written (no greeting in front)
         txt = event['text']
-        body = f"Hey choom, {txt[0].lower()}{txt[1:]}" if txt else "Hey choom"
+        body = txt or "Johnny here."
         dedupe = f"event:{event['id']}"
         send(title, body, dedupe=dedupe, now=now)
         delivery = 'text'

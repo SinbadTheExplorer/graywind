@@ -4,7 +4,7 @@ import struct
 
 MAX_UTTERANCE_SECONDS = float(os.environ.get("MAVIS_MAX_UTTERANCE_SECONDS", "30"))
 GENERIC_ERROR = "Johnny's line dropped. Try again."
-TAPPED_OUT = "I'm tapped out for today, choom. Call me tomorrow."
+TAPPED_OUT = "I'm tapped out for today. Call me tomorrow."
 
 
 class BadAudio(ValueError):

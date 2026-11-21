@@ -81,7 +81,7 @@ def test_busy_window_texts(monkeypatch):
     delivery = reach.deliver(ev, now, send=send, calls_today=lambda *_: 0)
     assert delivery == 'text'
     assert send.calls[0]['title'] == 'Johnny'
-    assert 'Hey choom' in send.calls[0]['body']
+    assert send.calls[0]['body'] == 'Price surge!'
     # ensure the event got marked as text
     assert MARKS[-1] == (['123'], 'text')
 
