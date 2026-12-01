@@ -62,3 +62,4 @@ timestamp,symbol,side,qty,price,reason
 2026-11-30T12:31:34.808525-05:00,SERV,sell,34.0286,2.485,stop/target exit
 2026-11-30T13:01:23.655989-05:00,SERV,buy,34.6396,2.525,approved via GitHub issue
 2026-11-30T14:46:28.369499-05:00,SERV,sell,34.6396,2.57,stop/target exit
+2026-12-01T09:31:21.377253-05:00,AAPL,sell,0.5562,348.51,stop/target exit
