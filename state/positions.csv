@@ -1,3 +1,3 @@
 symbol,entry_price,shares,stop,target,opened_date,pending_sell_order_id,pending_sell_order_covers
-AAPL,350.4,28.6626,345.07,362.67,2026-12-02,,
-SERV,2.52,2153.5291,2.43,2.55,2026-12-03,,
+AAPL,350.4,28.6626,345.07,362.67,2026-12-02,96204965-e5a6-455f-ad71-3363eadc9679,
+SERV,2.52,2153.5291,2.43,2.55,2026-12-03,7829de87-bedd-4447-93b0-3fbe499f67d9,
