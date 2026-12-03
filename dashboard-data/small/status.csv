@@ -1,3 +1,3 @@
 last_cycle_timestamp,account_equity,today_pnl,symbol,position_open,shares,entry_price,current_price,action,reason
-2026-12-03T10:31:30.233982-05:00,1957.86,1.9699999999998,AAPL,True,0.5704,350.16,346.095,hold,already holding 0.5704 shares
-2026-12-03T10:31:30.233982-05:00,1957.86,1.9699999999998,SERV,True,38.7838,2.475,2.54,hold,already holding 38.7838 shares
+2026-12-03T10:46:25.816886-05:00,1958.38,2.490000000000009,AAPL,True,0.5704,350.16,344.825,hold,already holding 0.5704 shares
+2026-12-03T10:46:25.816886-05:00,1958.38,2.490000000000009,SERV,True,38.7838,2.475,2.575,hold,already holding 38.7838 shares
