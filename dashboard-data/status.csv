@@ -1,3 +1,3 @@
 last_cycle_timestamp,account_equity,today_pnl,symbol,position_open,shares,entry_price,current_price,action,reason
-2026-12-04T10:15:48.800109-05:00,97964.7,-39.85000000000582,AAPL,False,,,348.225,blocked,pdt_throttle
-2026-12-04T10:15:48.800109-05:00,97964.7,-39.85000000000582,SERV,False,,,2.41,hold,no buy signal
+2026-12-04T10:30:50.784122-05:00,97968.55,-36.0,AAPL,False,,,347.65,blocked,pdt_throttle
+2026-12-04T10:30:50.784122-05:00,97968.55,-36.0,SERV,False,,,2.38,hold,no buy signal
