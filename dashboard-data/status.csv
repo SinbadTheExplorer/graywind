@@ -1,3 +1,3 @@
 last_cycle_timestamp,account_equity,today_pnl,symbol,position_open,shares,entry_price,current_price,action,reason
-2026-12-07T10:15:50.141131-05:00,97915.54,-47.01000000000931,AAPL,False,,,348.695,hold,no buy signal
-2026-12-07T10:15:50.141131-05:00,97915.54,-47.01000000000931,SERV,False,,,2.37,hold,no buy signal
+2026-12-07T10:30:53.570511-05:00,97898.65,-63.90000000000873,AAPL,False,,,348.83,auto-approved,"all checks passed; auto-approved (tier 2), settling next cycle"
+2026-12-07T10:30:53.570511-05:00,97898.65,-63.90000000000873,SERV,False,,,2.29,hold,no buy signal
