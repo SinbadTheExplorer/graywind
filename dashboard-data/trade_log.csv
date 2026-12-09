@@ -77,3 +77,4 @@ timestamp,symbol,side,qty,price,reason
 2026-12-08T10:45:46.284125-05:00,SERV,buy,2180.5336,2.245,approved via GitHub issue
 2026-12-08T11:45:53.826452-05:00,SERV,sell,2180.5336,2.34,stop/target exit
 2026-12-08T12:15:50.703570-05:00,SERV,buy,2014.149,2.305,approved via GitHub issue
+2026-12-09T10:30:53.500285-05:00,SERV,sell,2014.149,2.245,stop/target exit
