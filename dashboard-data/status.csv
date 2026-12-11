@@ -1,3 +1,3 @@
 last_cycle_timestamp,account_equity,today_pnl,symbol,position_open,shares,entry_price,current_price,action,reason
-2026-12-11T11:15:44.223069-05:00,97606.38,20.0,AAPL,False,,,340.05,hold,no buy signal
-2026-12-11T11:15:44.223069-05:00,97606.38,20.0,SERV,False,,,2.055,blocked,vix_gate
+2026-12-11T11:30:51.329598-05:00,97622.38,36.0,AAPL,False,,,340.67,hold,no buy signal
+2026-12-11T11:30:51.329598-05:00,97622.38,36.0,SERV,False,,,2.055,blocked,vix_gate
