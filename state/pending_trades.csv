@@ -1,2 +1,3 @@
 symbol,issue_number,side,qty,price_at_proposal,stop_price,target_price,tier,proposed_date
 SPY,186,buy,171.5593,696.18,,,1,2026-12-17
+AAPL,,buy,31.6755,326.495,319.97,336.29,2,2026-12-17
