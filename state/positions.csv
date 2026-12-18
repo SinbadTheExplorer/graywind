@@ -1,3 +1,3 @@
 symbol,entry_price,shares,stop,target,opened_date,pending_sell_order_id,pending_sell_order_covers
 AAPL,326.68,31.6755,319.97,336.29,2026-12-17,,
-SERV,2.11,1933.2805,2.1,2.21,2026-12-18,,
+SERV,2.11,1933.2805,2.1,2.21,2026-12-18,bebbeb35-2ac5-4eeb-92d2-8c8664ba831e,
