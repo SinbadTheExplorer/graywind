@@ -1,2 +1,3 @@
 symbol,issue_number,side,qty,price_at_proposal,stop_price,target_price,tier,proposed_date
 SPY,200,buy,163.8626,728.88,,,1,2026-12-23
+SERV,,buy,2218.4393,2.08,2.04,2.14,3,2026-12-23
